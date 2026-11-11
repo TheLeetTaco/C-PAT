@@ -143,3 +143,22 @@ test('a theme purchase that loses the balance race or is already owned rolls bac
     );
     assert.equal(owned.rolledBack, true);
 });
+
+test('IAV lookups match string plugin IDs and keep the newest IAV per plugin', async () => {
+    const iavService = require('../Services/iavService');
+    const connection = scriptedConnection(() => [
+        { pluginID: 100, iav: '2025-A-0002', navyComplyDate: new Date('2025-06-01'), taskOrder: null },
+        { pluginID: 100, iav: '2024-A-0001', navyComplyDate: new Date('2024-06-01'), taskOrder: 'TO-7' },
+        { pluginID: 200, iav: '2025-B-0003', navyComplyDate: new Date('2025-01-01'), taskOrder: null },
+    ]);
+
+    const results = await withPool(connection, () => iavService.getIAVInfoForPlugins(['100', '200', '300']));
+
+    assert.deepEqual(
+        results.map(r => [r.pluginID, r.iav, r.taskOrder]),
+        [
+            [100, '2025-A-0002', 'TO-7'],
+            [200, '2025-B-0003', null],
+        ]
+    );
+});

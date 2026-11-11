@@ -173,10 +173,22 @@ module.exports.getIAVInfoForPlugins = async function getIAVInfoForPlugins(plugin
                 ORDER BY ip.pluginID, i.navyComplyDate DESC, i.iav DESC
             `;
         const [results] = await connection.query(sql, [validPluginIDs]);
+
+        // Group once (rows arrive newest first per plugin) instead of filtering every row per requested ID.
+        // Keys are numeric so string IDs from the request still match the integer column.
+        const entriesByPlugin = new Map();
+        for (const row of results) {
+            const key = Number(row.pluginID);
+            const entries = entriesByPlugin.get(key);
+
+            if (entries) entries.push(row);
+            else entriesByPlugin.set(key, [row]);
+        }
+
         const latestResults = validPluginIDs
             .map(pluginID => {
-                const entries = results.filter(r => r.pluginID === pluginID);
-                if (entries.length === 0) {
+                const entries = entriesByPlugin.get(Number(pluginID));
+                if (!entries) {
                     return null;
                 }
                 return { ...entries[0], taskOrder: entries.find(e => e.taskOrder)?.taskOrder ?? null };

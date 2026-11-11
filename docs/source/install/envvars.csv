@@ -136,7 +136,7 @@
 "NESSUS_CACHE_TTL","| **Default** ``900``
 | Seconds a loaded Nessus scan stays in memory before it is exported again. ","API"
 "NESSUS_CACHE_MAX_SCANS","| **Default** ``10``
-| Maximum number of Nessus scans kept in memory at once. ","API"
+| Minimum number of Nessus scans kept in memory at once. The limit is raised automatically to the number of Nessus collections so that queries across all collections do not evict each other's scans. ","API"
 "CPAT_MARKETPLACE_DISABLED","| **Default** ``false``
 | Disabled C-PAT theme marketplace feature. ","Client"
 "CPAT_AI_ENABLED","| **Default** ``false``

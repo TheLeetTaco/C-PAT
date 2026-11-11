@@ -24,6 +24,8 @@ const sightings = require('./nessusSightingService');
 
 const SCAN_INFO_TTL_MS = 60 * 1000;
 const STALE_SCAN_DAYS = 30;
+/** Exports are downloaded, parsed and indexed in memory, so only a couple load at once. */
+const SNAPSHOT_LOAD_CONCURRENCY = 2;
 
 const snapshotCache = new NessusCache({ ttlMs: config.nessus.cacheTtl, maxEntries: config.nessus.cacheMaxScans });
 const infoCache = new NessusCache({ ttlMs: SCAN_INFO_TTL_MS, maxEntries: 100 });
@@ -77,15 +79,41 @@ async function getScanInfo(scanId) {
 
 async function loadSnapshot(scanId) {
     const info = await getScanInfo(scanId);
+    const key = `${info.scanId}:${info.historyId ?? 'current'}`;
 
-    return snapshotCache.load(`${info.scanId}:${info.historyId ?? 'current'}`, async () => {
+    return snapshotCache.load(key, async () => {
         const xml = await client.exportScanFile(info.scanId, info.historyId);
         const snapshot = normalizer.buildSnapshot(parseNessusXml(xml), info);
 
         normalizer.applyFamilyIds(snapshot, await getFamilies());
 
+        // A newer completed run replaces the older one instead of sharing the cache with it.
+        snapshotCache.deleteWhere(other => other !== key && other.startsWith(`${info.scanId}:`));
+
         return sightings.applySightings(snapshot);
     });
+}
+
+/** Like Promise.allSettled over `items.map(fn)`, but with at most `limit` calls in flight. */
+async function settleWithLimit(items, limit, fn) {
+    const results = new Array(items.length);
+    let next = 0;
+
+    async function worker() {
+        while (next < items.length) {
+            const i = next++;
+
+            try {
+                results[i] = { status: 'fulfilled', value: await fn(items[i]) };
+            } catch (reason) {
+                results[i] = { status: 'rejected', reason };
+            }
+        }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+
+    return results;
 }
 
 /**
@@ -95,11 +123,20 @@ async function loadSnapshot(scanId) {
  */
 async function resolveSnapshots(scanIds) {
     if (scanIds.length) {
-        return { snapshots: await Promise.all(scanIds.map(loadSnapshot)), warnings: [] };
+        const settled = await settleWithLimit(scanIds, SNAPSHOT_LOAD_CONCURRENCY, loadSnapshot);
+        const failed = settled.find(r => r.status === 'rejected');
+
+        if (failed) throw failed.reason;
+
+        return { snapshots: settled.map(r => r.value), warnings: [] };
     }
 
     const ids = await collectionScanIds();
-    const settled = await Promise.allSettled(ids.map(loadSnapshot));
+
+    // Every collection scan must fit at once, or each unfiltered query evicts the scans the next one needs.
+    snapshotCache.maxEntries = Math.max(config.nessus.cacheMaxScans, ids.length);
+
+    const settled = await settleWithLimit(ids, SNAPSHOT_LOAD_CONCURRENCY, loadSnapshot);
     const warnings = [];
 
     settled.forEach((result, i) => {
@@ -182,14 +219,32 @@ module.exports.runSolutions = async function runSolutions(req) {
     return analyze(req.body, 'sumremediation');
 };
 
+/** Solution groups of a whole snapshot, keyed by solution id; built once per cached snapshot. */
+const solutionGroupsBySnapshot = new WeakMap();
+
+function solutionGroup(snapshot, index) {
+    let groups = solutionGroupsBySnapshot.get(snapshot);
+
+    if (!groups) {
+        groups = new Map();
+
+        // Keep the first group for an id, matching the earlier find(), should two solution texts hash alike.
+        for (const group of normalizer.buildSolutionGroups(snapshot.findings)) {
+            if (!groups.has(group.index)) groups.set(group.index, group);
+        }
+
+        solutionGroupsBySnapshot.set(snapshot, groups);
+    }
+
+    return groups.get(index);
+}
+
 /** The solution with this id in every resolved scan, since ids derive from the solution text. */
 async function solutionMatches(req) {
     const { scanIds } = compileFilters(req.body?.query?.filters);
     const index = Number(req.params.solutionId);
     const { snapshots } = await resolveSnapshots(scanIds);
-    const matches = snapshots
-        .map(snapshot => ({ snapshot, group: normalizer.buildSolutionGroups(snapshot.findings).find(g => g.index === index) }))
-        .filter(match => match.group);
+    const matches = snapshots.map(snapshot => ({ snapshot, group: solutionGroup(snapshot, index) })).filter(match => match.group);
 
     if (!matches.length) {
         throw new SmError.NotFoundError(`Solution ${index} was not found.`);

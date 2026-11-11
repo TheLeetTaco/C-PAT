@@ -106,7 +106,7 @@ Nessus Professional has no cumulative repository, so C-PAT associates each ``Nes
      - Seconds a loaded scan stays in memory before C-PAT exports it again.
    * - ``NESSUS_CACHE_MAX_SCANS``
      - ``10``
-     - Maximum number of scans kept in memory at once. The least recently used scan is dropped when the limit is reached.
+     - Minimum number of scans kept in memory at once. The least recently used scan is dropped when the limit is reached. The limit is raised automatically to the number of Nessus collections, so a query across all collections does not evict the scans the next one needs; plan memory for every attached scan.
 
 AI
 --------

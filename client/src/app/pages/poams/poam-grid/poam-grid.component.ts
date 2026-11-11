@@ -42,6 +42,7 @@ import { TourPrimeNg } from 'ngx-ui-tour-primeng';
 
 /** Plugin lookups run this many at a time during a Tenable or Nessus export. */
 const PLUGIN_FETCH_CONCURRENCY = 5;
+const SEARCH_DEBOUNCE_MS = 200;
 
 @Component({
   selector: 'cpat-poam-grid',
@@ -70,6 +71,7 @@ export class PoamGridComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly showTourAnchor = input(false);
 
   globalFilterSignal = signal<string>('');
+  private searchDebounce?: ReturnType<typeof setTimeout>;
 
   readonly poamsData = input<any[], any[] | null | undefined>([], { transform: (value) => value ?? [] });
 
@@ -188,6 +190,19 @@ export class PoamGridComponent implements OnInit, AfterViewInit, OnDestroy {
     });
   });
 
+  /**
+   * Lower-cased searchable text per row, rebuilt only when the data changes rather than on
+   * every keystroke. Fields are joined with a separator a query cannot contain, so a match
+   * still has to fall within one field, as before.
+   */
+  private readonly searchIndex = computed(() =>
+    this.preparedData().map((poam) =>
+      Object.values(poam)
+        .map((value) => this.toSearchableText(value))
+        .join('\u0000')
+    )
+  );
+
   displayedData = computed(() => {
     const filterValue = this.globalFilterSignal();
     const dataToFilter = this.preparedData();
@@ -197,8 +212,9 @@ export class PoamGridComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     const query = filterValue.toLowerCase();
+    const index = this.searchIndex();
 
-    return dataToFilter.filter((poam) => Object.values(poam).some((value) => this.toSearchableText(value).includes(query)));
+    return dataToFilter.filter((_, i) => index[i].includes(query));
   });
 
   private toSearchableText(value: unknown): string {
@@ -306,6 +322,12 @@ export class PoamGridComponent implements OnInit, AfterViewInit, OnDestroy {
 
   ngAfterViewInit() {
     this.resetDefaultFilters();
+  }
+
+  /** Applies the search box after typing pauses, so each keystroke does not refilter and re-sort the grid. */
+  onSearchInput(value: string) {
+    clearTimeout(this.searchDebounce);
+    this.searchDebounce = setTimeout(() => this.globalFilterSignal.set(value), SEARCH_DEBOUNCE_MS);
   }
 
   private resetDefaultFilters() {
@@ -892,12 +914,15 @@ export class PoamGridComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   clear() {
+    clearTimeout(this.searchDebounce);
     this.table().clear();
     this.resetDefaultFilters();
     this.globalFilterSignal.set('');
   }
 
   ngOnDestroy(): void {
+    clearTimeout(this.searchDebounce);
+
     if (this.dialogRef) {
       this.dialogRef.close();
     }

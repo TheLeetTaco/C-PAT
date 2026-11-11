@@ -16,7 +16,7 @@
           <p-inputicon>
             <i class="pi pi-search"></i>
           </p-inputicon>
-          <input id="poamGridSearch" name="poamGridSearch" pInputText type="text" [ngModel]="globalFilter" (ngModelChange)="globalFilterSignal.set($event)" placeholder="Search..." />
+          <input id="poamGridSearch" name="poamGridSearch" pInputText type="text" [ngModel]="globalFilter" (ngModelChange)="onSearchInput($event)" placeholder="Search..." />
         </p-iconfield>
         <button pButton class="ml-2" (click)="clear()" [rounded]="true" [text]="true" [raised]="true" severity="secondary" pTooltip="Reset default filters"><i class="pi pi-filter-slash" pButtonIcon></i></button>
       </div>

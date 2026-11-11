@@ -535,6 +535,32 @@ describe('PoamGridComponent', () => {
     });
   });
 
+  describe('onSearchInput', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('should apply only the last value once typing pauses', () => {
+      vi.useFakeTimers();
+      component.onSearchInput('s');
+      component.onSearchInput('ss');
+      component.onSearchInput('ssh');
+
+      expect(component.globalFilterSignal()).toBe('');
+
+      vi.advanceTimersByTime(200);
+      expect(component.globalFilterSignal()).toBe('ssh');
+    });
+
+    it('should drop a pending search when the grid is cleared', () => {
+      vi.useFakeTimers();
+      vi.spyOn(component.table(), 'clear').mockImplementation(() => {});
+      component.onSearchInput('stale');
+      component.clear();
+      vi.advanceTimersByTime(200);
+
+      expect(component.globalFilterSignal()).toBe('');
+    });
+  });
+
   describe('filteredByCollectionType computed', () => {
     const stigPoam = createMockPoam({ poamId: 1, vulnerabilitySource: 'STIG' });
     const tenablePoam = createMockPoam({

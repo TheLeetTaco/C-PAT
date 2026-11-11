@@ -368,6 +368,14 @@ describe('DataCacheService', () => {
 
         expect(isCached('b')).toBe(true);
       });
+
+      it('estimates large arrays from a sample, close to their JSON length', () => {
+        const rows = Array.from({ length: 5000 }, (_, i) => ({ id: String(i), name: `row ${'x'.repeat(i % 50)}`, tags: ['a', 'b'] }));
+        const estimate = (service as any).sizeOf(rows);
+        const exact = JSON.stringify(rows).length;
+
+        expect(Math.abs(estimate - exact) / exact).toBeLessThan(0.1);
+      });
     });
   });
 

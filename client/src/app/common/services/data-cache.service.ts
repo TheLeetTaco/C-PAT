@@ -29,6 +29,9 @@ export class DataCacheService {
   private static readonly MIN_REFRESH_MS = 60 * 1000;
   private static readonly MAX_ENTRIES = 40;
   private static readonly MAX_BYTES = 64 * 1024 * 1024;
+  /** Array elements sampled when estimating an entry's size. */
+  private static readonly SIZE_SAMPLE = 32;
+  private static readonly SIZE_MAX_DEPTH = 12;
 
   private readonly entries = new Map<string, CacheEntry>();
   private readonly inFlight = new Map<string, PendingRequest>();
@@ -147,10 +150,38 @@ export class DataCacheService {
     this.totalBytes -= entry.size;
   }
 
-  private sizeOf(value: unknown): number {
-    const json = JSON.stringify(value);
+  /**
+   * Approximate JSON length of a value, used only for the eviction budget. Serializing
+   * every cached response (STIG findings, 10,000-row Tenable results) on each write
+   * blocked the main thread; large arrays are now sized from an evenly spaced sample.
+   */
+  private sizeOf(value: unknown, depth = 0): number {
+    if (value === null || value === undefined) return 4;
+    if (typeof value === 'string') return value.length + 2;
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value).length;
+    if (typeof value !== 'object' || depth > DataCacheService.SIZE_MAX_DEPTH) return 0;
 
-    return json ? json.length : 0;
+    if (Array.isArray(value)) {
+      const sampleSize = Math.min(value.length, DataCacheService.SIZE_SAMPLE);
+
+      if (sampleSize === 0) return 2;
+
+      let sampled = 0;
+
+      for (let i = 0; i < sampleSize; i++) {
+        sampled += this.sizeOf(value[Math.floor((i * value.length) / sampleSize)], depth + 1);
+      }
+
+      return Math.round((sampled / sampleSize) * value.length) + value.length + 1;
+    }
+
+    let total = 2;
+
+    for (const [key, nested] of Object.entries(value)) {
+      total += key.length + 4 + this.sizeOf(nested, depth + 1);
+    }
+
+    return total;
   }
 
   private canonicalize(value: unknown): string {

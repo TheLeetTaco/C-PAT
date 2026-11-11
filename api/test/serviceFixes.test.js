@@ -162,3 +162,12 @@ test('IAV lookups match string plugin IDs and keep the newest IAV per plugin', a
         ]
     );
 });
+
+test('uploaded filenames are decoded as UTF-8, not the Latin-1 multer assumes', () => {
+    const { decodeUploadedFilename } = require('../Services/poamAttachmentService');
+    const asMulterSeesIt = name => Buffer.from(name, 'utf8').toString('latin1');
+
+    assert.equal(decodeUploadedFilename(asMulterSeesIt('報告 "final".txt')), '報告 "final".txt');
+    assert.equal(decodeUploadedFilename('plain-ascii.pdf'), 'plain-ascii.pdf');
+    assert.equal(decodeUploadedFilename('café.txt'), 'café.txt', 'a name that is not valid UTF-8 bytes is kept');
+});

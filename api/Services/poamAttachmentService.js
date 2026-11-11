@@ -188,8 +188,24 @@ async function validateFile(file) {
     return { isValid: true, hash };
 }
 
+/**
+ * Browsers send multipart filenames as UTF-8, but multer (busboy) decodes them as
+ * Latin-1, so "報告.txt" was stored as "å ±å.txt". Re-decode the bytes as UTF-8,
+ * keeping the original when they are not valid UTF-8 (a genuinely Latin-1 name).
+ */
+function decodeUploadedFilename(name) {
+    const utf8 = Buffer.from(name, 'latin1').toString('utf8');
+
+    return utf8.includes('�') ? name : utf8;
+}
+
+module.exports.decodeUploadedFilename = decodeUploadedFilename;
+
 module.exports.postPoamAttachment = async function (req, userId) {
     const file = req.files[0];
+
+    file.originalname = decodeUploadedFilename(file.originalname);
+
     const validationResult = await validateFile(file);
 
     return await withConnection(async connection => {

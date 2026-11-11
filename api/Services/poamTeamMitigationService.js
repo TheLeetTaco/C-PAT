@@ -11,6 +11,7 @@
 'use strict';
 const config = require('../utils/config');
 const dbUtils = require('./utils');
+const { groupByPoam, loadOne } = require('./poamBatch');
 const SmError = require('../utils/error');
 
 async function withConnection(callback) {
@@ -49,27 +50,33 @@ module.exports.getPoamTeamMitigationsByPoamId = async function getPoamTeamMitiga
         throw new Error('getPoamTeamMitigationsByPoamId: poamId is required');
     }
 
-    return await withConnection(async connection => {
-        let sql = `
-            SELECT ptm.mitigationId, ptm.poamId, ptm.assignedTeamId, ptm.mitigationText, ptm.isActive,
-                   at.assignedTeamName
-            FROM ${config.database.schema}.poamteammitigations ptm
-            INNER JOIN ${config.database.schema}.assignedteams at ON ptm.assignedTeamId = at.assignedTeamId
-            WHERE ptm.poamId = ?
-            ORDER BY at.assignedTeamName
-        `;
-        let [rowPoamTeamMitigations] = await connection.query(sql, [poamId]);
-        const poamTeamMitigations = rowPoamTeamMitigations.map(row => ({
-            mitigationId: row.mitigationId,
-            poamId: row.poamId,
-            assignedTeamId: row.assignedTeamId,
-            assignedTeamName: row.assignedTeamName,
-            mitigationText: row.mitigationText,
-            isActive: row.isActive == null ? null : Boolean(row.isActive),
-        }));
-        return poamTeamMitigations;
-    });
+    return await withConnection(connection => loadOne(connection, loadPoamTeamMitigations, poamId));
 };
+
+async function loadPoamTeamMitigations(connection, poamIds) {
+    if (poamIds.length === 0) return groupByPoam(poamIds, []);
+
+    const sql = `
+        SELECT ptm.mitigationId, ptm.poamId, ptm.assignedTeamId, ptm.mitigationText, ptm.isActive,
+               at.assignedTeamName
+        FROM ${config.database.schema}.poamteammitigations ptm
+        INNER JOIN ${config.database.schema}.assignedteams at ON ptm.assignedTeamId = at.assignedTeamId
+        WHERE ptm.poamId IN (?)
+        ORDER BY at.assignedTeamName
+    `;
+    const [rows] = await connection.query(sql, [poamIds]);
+
+    return groupByPoam(poamIds, rows, row => ({
+        mitigationId: row.mitigationId,
+        poamId: row.poamId,
+        assignedTeamId: row.assignedTeamId,
+        assignedTeamName: row.assignedTeamName,
+        mitigationText: row.mitigationText,
+        isActive: row.isActive == null ? null : Boolean(row.isActive),
+    }));
+}
+
+module.exports.loadPoamTeamMitigations = loadPoamTeamMitigations;
 
 module.exports.postPoamTeamMitigation = async function postPoamTeamMitigation(req) {
     if (!req.body.assignedTeamId) {

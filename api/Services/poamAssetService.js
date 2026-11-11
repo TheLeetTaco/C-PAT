@@ -11,6 +11,7 @@
 'use strict';
 const config = require('../utils/config');
 const dbUtils = require('./utils');
+const { groupByPoam, loadOne } = require('./poamBatch');
 
 async function withConnection(callback) {
     const connection = await dbUtils.pool.getConnection();
@@ -38,22 +39,28 @@ module.exports.getPoamAssets = async function getPoamAssets() {
     });
 };
 
+async function loadPoamAssets(connection, poamIds) {
+    if (poamIds.length === 0) return groupByPoam(poamIds, []);
+
+    const sql = `
+        SELECT t1.assetId, assetName, t1.poamId
+        FROM ${config.database.schema}.poamassets t1
+        INNER JOIN ${config.database.schema}.asset t2 ON t1.assetId = t2.assetId
+        WHERE t1.poamId IN (?)
+    `;
+    const [rows] = await connection.query(sql, [poamIds]);
+
+    return groupByPoam(poamIds, rows, row => ({
+        assetId: row.assetId,
+        assetName: row.assetName,
+        poamId: row.poamId,
+    }));
+}
+
+module.exports.loadPoamAssets = loadPoamAssets;
+
 module.exports.getPoamAssetsByPoamId = async function getPoamAssetsByPoamId(req) {
-    return await withConnection(async connection => {
-        let sql = `
-            SELECT t1.assetId, assetName, t1.poamId
-            FROM ${config.database.schema}.poamassets t1
-            INNER JOIN ${config.database.schema}.asset t2 ON t1.assetId = t2.assetId
-            WHERE t1.poamId = ?
-        `;
-        let [rowPoamAssets] = await connection.query(sql, [req.params.poamId]);
-        const poamAssets = rowPoamAssets.map(row => ({
-            assetId: row.assetId,
-            assetName: row.assetName,
-            poamId: row.poamId,
-        }));
-        return poamAssets;
-    });
+    return await withConnection(connection => loadOne(connection, loadPoamAssets, req.params.poamId));
 };
 
 module.exports.getPoamAssetsByCollectionId = async function getPoamAssetsByCollectionId(req) {

@@ -11,6 +11,7 @@
 'use strict';
 const config = require('../utils/config');
 const dbUtils = require('./utils');
+const { groupByPoam, loadOne } = require('./poamBatch');
 const SmError = require('../utils/error');
 const { APPROVAL_ACCESS_LEVEL, CAT_I_SEVERITIES, WRITE_ACCESS_LEVEL, assertPoamAccessLevel, assertActingAsSelf } = require('./poamAccess');
 
@@ -192,21 +193,27 @@ async function applyPoamStatusChange(connection, poamId, approvalStatus, reviewe
     );
 }
 
+async function loadPoamApprovers(connection, poamIds) {
+    if (poamIds.length === 0) return groupByPoam(poamIds, []);
+
+    const sql = `
+        SELECT T1.*, T2.firstName, T2.lastName, T2.fullName, T2.email
+        FROM ${config.database.schema}.poamapprovers T1
+        INNER JOIN ${config.database.schema}.user T2 ON T1.userId = T2.userId
+        WHERE T1.poamId IN (?);
+    `;
+    const [rows] = await connection.query(sql, [poamIds]);
+
+    return groupByPoam(poamIds, rows, row => ({
+        ...row,
+        approvedDate: row.approvedDate ? row.approvedDate.toISOString() : null,
+    }));
+}
+
+module.exports.loadPoamApprovers = loadPoamApprovers;
+
 module.exports.getPoamApprovers = async function getPoamApprovers(req) {
-    return await withConnection(async connection => {
-        let sql = `
-            SELECT T1.*, T2.firstName, T2.lastName, T2.fullName, T2.email
-            FROM ${config.database.schema}.poamapprovers T1
-            INNER JOIN ${config.database.schema}.user T2 ON T1.userId = T2.userId
-            WHERE poamId = ?;
-        `;
-        let [rows] = await connection.query(sql, [req.params.poamId]);
-        const poamApprovers = rows.map(row => ({
-            ...row,
-            approvedDate: row.approvedDate ? row.approvedDate.toISOString() : null,
-        }));
-        return poamApprovers;
-    });
+    return await withConnection(connection => loadOne(connection, loadPoamApprovers, req.params.poamId));
 };
 
 module.exports.getPoamApproversByCollection = async function getPoamApproversByCollection(req) {
@@ -306,10 +313,10 @@ module.exports.putPoamApprover = async function putPoamApprover(req) {
 
                 const poam = await getPoamForReview(connection, poamId);
                 const isNewOrChanged = await isNewOrChangedApproval(connection, poamId, userId, approvalStatus);
-                const [previous] = await connection.query(`SELECT approvalStatus FROM ${config.database.schema}.poamapprovers WHERE poamId = ? AND userId = ?`, [
-                    poamId,
-                    userId,
-                ]);
+                const [previous] = await connection.query(
+                    `SELECT approvalStatus FROM ${config.database.schema}.poamapprovers WHERE poamId = ? AND userId = ?`,
+                    [poamId, userId]
+                );
                 const statusChanged = previous[0]?.approvalStatus !== approvalStatus;
                 await awardApproverReviewPoints(connection, poamId, userId, isNewOrChanged);
 

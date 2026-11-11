@@ -93,6 +93,35 @@ function mapPoamRow(row) {
     };
 }
 
+/** Batched loaders for the optional `?include=` children of POAM list endpoints, keyed by query flag. */
+const LIST_INCLUDES = {
+    approvers: poamApproverService.loadPoamApprovers,
+    assets: poamAssetService.loadPoamAssets,
+    assignedTeams: poamAssignedTeamService.loadPoamAssignedTeams,
+    associatedVulnerabilities: poamAssociatedVulnerabilityService.loadRawAssociatedVulns,
+    labels: poamLabelService.loadPoamLabels,
+    milestones: poamMilestoneService.loadPoamMilestones,
+    teamMitigations: poamTeamMitigationService.loadPoamTeamMitigations,
+};
+
+/**
+ * Attaches the requested child records to every POAM with one query per child
+ * table on the caller's connection. The per-POAM fan-out this replaces issued
+ * up to seven queries per POAM, each on its own pool connection, while this
+ * request's connection stayed checked out (a pool-starvation risk under load).
+ */
+async function attachListIncludes(connection, poams, query, skip = new Set()) {
+    const poamIds = poams.map(poam => poam.poamId);
+
+    for (const [include, load] of Object.entries(LIST_INCLUDES)) {
+        if (!query[include] || skip.has(include)) continue;
+
+        const byPoam = await load(connection, poamIds);
+
+        for (const poam of poams) poam[include] = byPoam.get(Number(poam.poamId)) ?? [];
+    }
+}
+
 async function assertUniqueVulnerabilityId(connection, { collectionId, vulnerabilityId, poamId }) {
     if (!vulnerabilityId || String(vulnerabilityId).trim() === '') return;
 
@@ -383,36 +412,7 @@ module.exports.getAvailablePoams = async function getAvailablePoams(userId, req)
             ownerName: row.ownerName || null,
         }));
 
-        if (req.query.approvers) {
-            const approversData = await Promise.all(poams.map(poam => poamApproverService.getPoamApprovers({ params: { poamId: poam.poamId } })));
-            poams.forEach((poam, index) => (poam.approvers = approversData[index] || []));
-        }
-        if (req.query.assets) {
-            const assetsData = await Promise.all(poams.map(poam => poamAssetService.getPoamAssetsByPoamId({ params: { poamId: poam.poamId } })));
-            poams.forEach((poam, index) => (poam.assets = assetsData[index] || []));
-        }
-        if (req.query.assignedTeams) {
-            const assignedTeamsData = await Promise.all(poams.map(poam => poamAssignedTeamService.getPoamAssignedTeamsByPoamId(poam.poamId)));
-            poams.forEach((poam, index) => (poam.assignedTeams = assignedTeamsData[index] || []));
-        }
-        if (req.query.associatedVulnerabilities) {
-            const associatedVulnerabilitiesData = await Promise.all(
-                poams.map(poam => poamAssociatedVulnerabilityService.getRawAssociatedVulnsByPoam(poam.poamId))
-            );
-            poams.forEach((poam, index) => (poam.associatedVulnerabilities = associatedVulnerabilitiesData[index] || []));
-        }
-        if (req.query.labels) {
-            const labelsData = await Promise.all(poams.map(poam => poamLabelService.getPoamLabelsByPoam(poam.poamId)));
-            poams.forEach((poam, index) => (poam.labels = labelsData[index] || []));
-        }
-        if (req.query.milestones) {
-            const milestoneData = await Promise.all(poams.map(poam => poamMilestoneService.getPoamMilestones(poam.poamId)));
-            poams.forEach((poam, index) => (poam.milestones = milestoneData[index] || []));
-        }
-        if (req.query.teamMitigations) {
-            const teamMitigationsData = await Promise.all(poams.map(poam => poamTeamMitigationService.getPoamTeamMitigationsByPoamId(poam.poamId)));
-            poams.forEach((poam, index) => (poam.teamMitigations = teamMitigationsData[index] || []));
-        }
+        await attachListIncludes(connection, poams, req.query);
 
         return poams;
     });
@@ -506,35 +506,16 @@ module.exports.getPoamsByCollectionId = async function getPoamsByCollectionId(re
         const poams = rowPoams.map(mapPoamRow);
 
         if (req.query.approvers) {
-            const approversData = await poamApproverService.getPoamApproversByCollection(req);
-            poams.forEach(poam => (poam.approvers = approversData.filter(approver => approver.poamId === poam.poamId)));
+            const approversByPoam = new Map(poams.map(poam => [poam.poamId, []]));
+
+            for (const approver of await poamApproverService.getPoamApproversByCollection(req)) {
+                approversByPoam.get(approver.poamId)?.push(approver);
+            }
+
+            poams.forEach(poam => (poam.approvers = approversByPoam.get(poam.poamId)));
         }
-        if (req.query.assets) {
-            const assetsData = await Promise.all(poams.map(poam => poamAssetService.getPoamAssetsByPoamId({ params: { poamId: poam.poamId } })));
-            poams.forEach((poam, index) => (poam.assets = assetsData[index] || []));
-        }
-        if (req.query.assignedTeams) {
-            const assignedTeamsData = await Promise.all(poams.map(poam => poamAssignedTeamService.getPoamAssignedTeamsByPoamId(poam.poamId)));
-            poams.forEach((poam, index) => (poam.assignedTeams = assignedTeamsData[index] || []));
-        }
-        if (req.query.associatedVulnerabilities) {
-            const associatedVulnerabilitiesData = await Promise.all(
-                poams.map(poam => poamAssociatedVulnerabilityService.getRawAssociatedVulnsByPoam(poam.poamId))
-            );
-            poams.forEach((poam, index) => (poam.associatedVulnerabilities = associatedVulnerabilitiesData[index] || []));
-        }
-        if (req.query.labels) {
-            const labelsData = await Promise.all(poams.map(poam => poamLabelService.getPoamLabelsByPoam(poam.poamId)));
-            poams.forEach((poam, index) => (poam.labels = labelsData[index] || []));
-        }
-        if (req.query.milestones) {
-            const milestoneData = await Promise.all(poams.map(poam => poamMilestoneService.getPoamMilestones(poam.poamId)));
-            poams.forEach((poam, index) => (poam.milestones = milestoneData[index] || []));
-        }
-        if (req.query.teamMitigations) {
-            const teamMitigationsData = await Promise.all(poams.map(poam => poamTeamMitigationService.getPoamTeamMitigationsByPoamId(poam.poamId)));
-            poams.forEach((poam, index) => (poam.teamMitigations = teamMitigationsData[index] || []));
-        }
+
+        await attachListIncludes(connection, poams, req.query, new Set(['approvers']));
 
         return poams;
     });
@@ -560,36 +541,7 @@ module.exports.getPoamsByOwnership = async function getPoamsByOwnership(req) {
         let [rowPoams] = await connection.query(sql, [req.params.userId, req.params.userId]);
         const poams = rowPoams.map(mapPoamRow);
 
-        if (req.query.approvers) {
-            const approversData = await Promise.all(poams.map(poam => poamApproverService.getPoamApprovers({ params: { poamId: poam.poamId } })));
-            poams.forEach((poam, index) => (poam.approvers = approversData[index] || []));
-        }
-        if (req.query.assets) {
-            const assetsData = await Promise.all(poams.map(poam => poamAssetService.getPoamAssetsByPoamId({ params: { poamId: poam.poamId } })));
-            poams.forEach((poam, index) => (poam.assets = assetsData[index] || []));
-        }
-        if (req.query.assignedTeams) {
-            const assignedTeamsData = await Promise.all(poams.map(poam => poamAssignedTeamService.getPoamAssignedTeamsByPoamId(poam.poamId)));
-            poams.forEach((poam, index) => (poam.assignedTeams = assignedTeamsData[index] || []));
-        }
-        if (req.query.associatedVulnerabilities) {
-            const associatedVulnerabilitiesData = await Promise.all(
-                poams.map(poam => poamAssociatedVulnerabilityService.getRawAssociatedVulnsByPoam(poam.poamId))
-            );
-            poams.forEach((poam, index) => (poam.associatedVulnerabilities = associatedVulnerabilitiesData[index] || []));
-        }
-        if (req.query.labels) {
-            const labelsData = await Promise.all(poams.map(poam => poamLabelService.getPoamLabelsByPoam(poam.poamId)));
-            poams.forEach((poam, index) => (poam.labels = labelsData[index] || []));
-        }
-        if (req.query.milestones) {
-            const milestoneData = await Promise.all(poams.map(poam => poamMilestoneService.getPoamMilestones(poam.poamId)));
-            poams.forEach((poam, index) => (poam.milestones = milestoneData[index] || []));
-        }
-        if (req.query.teamMitigations) {
-            const teamMitigationsData = await Promise.all(poams.map(poam => poamTeamMitigationService.getPoamTeamMitigationsByPoamId(poam.poamId)));
-            poams.forEach((poam, index) => (poam.teamMitigations = teamMitigationsData[index] || []));
-        }
+        await attachListIncludes(connection, poams, req.query);
 
         return poams;
     });

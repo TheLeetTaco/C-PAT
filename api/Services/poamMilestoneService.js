@@ -11,6 +11,7 @@
 'use strict';
 const config = require('../utils/config');
 const dbUtils = require('./utils');
+const { groupByPoam, loadOne } = require('./poamBatch');
 const SmError = require('../utils/error');
 
 async function withConnection(callback) {
@@ -33,40 +34,44 @@ module.exports.getPoamMilestones = async function getPoamMilestones(poamId) {
         throw new SmError.ClientError('poamId is required');
     }
 
-    return await withConnection(async connection => {
-        let sql = `SELECT pm.milestoneId, pm.poamId, pm.milestoneDate, pm.milestoneComments,
-                              pm.milestoneStatus, pm.milestoneChangeComments, pm.milestoneChangeDate
-                       FROM ${config.database.schema}.poammilestones pm
-                       WHERE pm.poamId = ?;`;
-        let [milestoneRows] = await connection.query(sql, [poamId]);
-
-        let teamSql = `SELECT pmt.milestoneId, pmt.assignedTeamId, at.assignedTeamName
-                           FROM ${config.database.schema}.poammilestoneteams pmt
-                           LEFT JOIN ${config.database.schema}.assignedteams at ON pmt.assignedTeamId = at.assignedTeamId
-                           WHERE pmt.milestoneId IN (
-                               SELECT milestoneId FROM ${config.database.schema}.poammilestones WHERE poamId = ?
-                           );`;
-        let [teamRows] = await connection.query(teamSql, [poamId]);
-
-        const teamsByMilestone = {};
-        for (const row of teamRows) {
-            if (!teamsByMilestone[row.milestoneId]) {
-                teamsByMilestone[row.milestoneId] = [];
-            }
-            teamsByMilestone[row.milestoneId].push({
-                assignedTeamId: row.assignedTeamId,
-                assignedTeamName: row.assignedTeamName,
-            });
-        }
-
-        const poamMilestones = milestoneRows.map(row => ({
-            ...row,
-            assignedTeams: teamsByMilestone[row.milestoneId] || [],
-        }));
-
-        return poamMilestones;
-    });
+    return await withConnection(connection => loadOne(connection, loadPoamMilestones, poamId));
 };
+
+async function loadPoamMilestones(connection, poamIds) {
+    if (poamIds.length === 0) return groupByPoam(poamIds, []);
+
+    const sql = `SELECT pm.milestoneId, pm.poamId, pm.milestoneDate, pm.milestoneComments,
+                        pm.milestoneStatus, pm.milestoneChangeComments, pm.milestoneChangeDate
+                 FROM ${config.database.schema}.poammilestones pm
+                 WHERE pm.poamId IN (?);`;
+    const [milestoneRows] = await connection.query(sql, [poamIds]);
+
+    const teamSql = `SELECT pmt.milestoneId, pmt.assignedTeamId, at.assignedTeamName
+                     FROM ${config.database.schema}.poammilestoneteams pmt
+                     LEFT JOIN ${config.database.schema}.assignedteams at ON pmt.assignedTeamId = at.assignedTeamId
+                     WHERE pmt.milestoneId IN (
+                         SELECT milestoneId FROM ${config.database.schema}.poammilestones WHERE poamId IN (?)
+                     );`;
+    const [teamRows] = await connection.query(teamSql, [poamIds]);
+
+    const teamsByMilestone = {};
+    for (const row of teamRows) {
+        if (!teamsByMilestone[row.milestoneId]) {
+            teamsByMilestone[row.milestoneId] = [];
+        }
+        teamsByMilestone[row.milestoneId].push({
+            assignedTeamId: row.assignedTeamId,
+            assignedTeamName: row.assignedTeamName,
+        });
+    }
+
+    return groupByPoam(poamIds, milestoneRows, row => ({
+        ...row,
+        assignedTeams: teamsByMilestone[row.milestoneId] || [],
+    }));
+}
+
+module.exports.loadPoamMilestones = loadPoamMilestones;
 
 module.exports.postPoamMilestone = async function postPoamMilestone(poamId, req) {
     if (!poamId) {

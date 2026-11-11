@@ -11,6 +11,7 @@
 'use strict';
 const config = require('../utils/config');
 const dbUtils = require('./utils');
+const { groupByPoam, loadOne } = require('./poamBatch');
 const SmError = require('../utils/error');
 
 async function withConnection(callback) {
@@ -47,60 +48,74 @@ module.exports.getPoamAssignedTeamsByPoamId = async function getPoamAssignedTeam
     if (!poamId) {
         throw new Error('getPoamAssignedTeamsByPoamId: poamId is required');
     }
-    return await withConnection(async connection => {
-        let sql = `
-            SELECT t1.assignedTeamId, t1.automated, t1.poamId, t2.assignedTeamName, t3.status, t3.isGlobalFinding
-            FROM ${config.database.schema}.poamassignedteams t1
-            INNER JOIN ${config.database.schema}.assignedteams t2 ON t1.assignedTeamId = t2.assignedTeamId
-            INNER JOIN ${config.database.schema}.poam t3 ON t1.poamId = t3.poamId
-            WHERE t1.poamId = ?
-            ORDER BY t2.assignedTeamName
-        `;
-        let [rowPoamAssignedTeams] = await connection.query(sql, [poamId]);
-        let mitigationSql = `
-            SELECT assignedTeamId, mitigationText, isActive
-            FROM ${config.database.schema}.poamteammitigations
-            WHERE poamId = ?
-        `;
-        let [mitigations] = await connection.query(mitigationSql, [poamId]);
-        let milestoneSql = `
-            SELECT pmt.assignedTeamId, pm.milestoneComments
-            FROM ${config.database.schema}.poammilestones pm
-            INNER JOIN ${config.database.schema}.poammilestoneteams pmt ON pm.milestoneId = pmt.milestoneId
-            WHERE pm.poamId = ?
-        `;
-        let [milestones] = await connection.query(milestoneSql, [poamId]);
-        const poamAssignedTeams = rowPoamAssignedTeams.map(row => {
-            const teamId = row.assignedTeamId;
-            let complete;
-
-            if (row.isGlobalFinding) {
-                complete = 'global';
-            } else {
-                const hasMitigation = mitigations.some(m => m.assignedTeamId === teamId && m.isActive && m.mitigationText && m.mitigationText.trim() !== '');
-                const hasMilestone = milestones.some(m => m.assignedTeamId === teamId && m.milestoneComments && m.milestoneComments.length >= 15);
-
-                if (hasMitigation && hasMilestone) {
-                    complete = 'true';
-                } else if (hasMitigation || hasMilestone) {
-                    complete = 'partial';
-                } else {
-                    complete = 'false';
-                }
-            }
-
-            return {
-                assignedTeamId: teamId,
-                assignedTeamName: row.assignedTeamName,
-                automated: row.automated == null ? false : Boolean(row.automated),
-                poamId: row.poamId,
-                status: row.status,
-                complete: complete,
-            };
-        });
-        return poamAssignedTeams;
-    });
+    return await withConnection(connection => loadOne(connection, loadPoamAssignedTeams, poamId));
 };
+
+/** Team keys (`poamId:assignedTeamId`) that satisfy `isComplete`, from rows carrying poamId and assignedTeamId. */
+function teamKeys(rows, isComplete) {
+    return new Set(rows.filter(isComplete).map(row => `${row.poamId}:${row.assignedTeamId}`));
+}
+
+async function loadPoamAssignedTeams(connection, poamIds) {
+    if (poamIds.length === 0) return groupByPoam(poamIds, []);
+
+    const sql = `
+        SELECT t1.assignedTeamId, t1.automated, t1.poamId, t2.assignedTeamName, t3.status, t3.isGlobalFinding
+        FROM ${config.database.schema}.poamassignedteams t1
+        INNER JOIN ${config.database.schema}.assignedteams t2 ON t1.assignedTeamId = t2.assignedTeamId
+        INNER JOIN ${config.database.schema}.poam t3 ON t1.poamId = t3.poamId
+        WHERE t1.poamId IN (?)
+        ORDER BY t2.assignedTeamName
+    `;
+    const [rowPoamAssignedTeams] = await connection.query(sql, [poamIds]);
+    const mitigationSql = `
+        SELECT poamId, assignedTeamId, mitigationText, isActive
+        FROM ${config.database.schema}.poamteammitigations
+        WHERE poamId IN (?)
+    `;
+    const [mitigations] = await connection.query(mitigationSql, [poamIds]);
+    const milestoneSql = `
+        SELECT pm.poamId, pmt.assignedTeamId, pm.milestoneComments
+        FROM ${config.database.schema}.poammilestones pm
+        INNER JOIN ${config.database.schema}.poammilestoneteams pmt ON pm.milestoneId = pmt.milestoneId
+        WHERE pm.poamId IN (?)
+    `;
+    const [milestones] = await connection.query(milestoneSql, [poamIds]);
+
+    const mitigated = teamKeys(mitigations, m => m.isActive && m.mitigationText && m.mitigationText.trim() !== '');
+    const milestoned = teamKeys(milestones, m => m.milestoneComments && m.milestoneComments.length >= 15);
+
+    return groupByPoam(poamIds, rowPoamAssignedTeams, row => {
+        const key = `${row.poamId}:${row.assignedTeamId}`;
+        let complete;
+
+        if (row.isGlobalFinding) {
+            complete = 'global';
+        } else {
+            const hasMitigation = mitigated.has(key);
+            const hasMilestone = milestoned.has(key);
+
+            if (hasMitigation && hasMilestone) {
+                complete = 'true';
+            } else if (hasMitigation || hasMilestone) {
+                complete = 'partial';
+            } else {
+                complete = 'false';
+            }
+        }
+
+        return {
+            assignedTeamId: row.assignedTeamId,
+            assignedTeamName: row.assignedTeamName,
+            automated: row.automated == null ? false : Boolean(row.automated),
+            poamId: row.poamId,
+            status: row.status,
+            complete: complete,
+        };
+    });
+}
+
+module.exports.loadPoamAssignedTeams = loadPoamAssignedTeams;
 
 module.exports.postPoamAssignedTeam = async function postPoamAssignedTeam(req) {
     if (!req.body.assignedTeamId) {

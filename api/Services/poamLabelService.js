@@ -11,6 +11,7 @@
 'use strict';
 const config = require('../utils/config');
 const dbUtils = require('./utils');
+const { groupByPoam, loadOne } = require('./poamBatch');
 const SmError = require('../utils/error');
 
 async function withConnection(callback) {
@@ -115,24 +116,30 @@ module.exports.getPoamsByLabel = async function getPoamsByLabel(labelId) {
     });
 };
 
+async function loadPoamLabels(connection, poamIds) {
+    if (poamIds.length === 0) return groupByPoam(poamIds, []);
+
+    const sql = `
+        SELECT t1.poamId, t1.labelId, labelName
+        FROM ${config.database.schema}.poamlabels t1
+        INNER JOIN ${config.database.schema}.poam t2 ON t1.poamId = t2.poamId
+        INNER JOIN ${config.database.schema}.label t3 ON t1.labelId = t3.labelId
+        WHERE t1.poamId IN (?)
+        ORDER BY t3.labelName
+    `;
+    const [rows] = await connection.query(sql, [poamIds]);
+
+    return groupByPoam(poamIds, rows, row => ({
+        poamId: row.poamId,
+        labelId: row.labelId,
+        labelName: row.labelName,
+    }));
+}
+
+module.exports.loadPoamLabels = loadPoamLabels;
+
 module.exports.getPoamLabelsByPoam = async function getPoamLabelsByPoam(poamId) {
-    return await withConnection(async connection => {
-        let sql = `
-            SELECT t1.poamId, t1.labelId, labelName
-            FROM ${config.database.schema}.poamlabels t1
-            INNER JOIN ${config.database.schema}.poam t2 ON t1.poamId = t2.poamId
-            INNER JOIN ${config.database.schema}.label t3 ON t1.labelId = t3.labelId
-            WHERE t1.poamId = ?
-            ORDER BY t3.labelName
-        `;
-        let [rowPoamLabels] = await connection.query(sql, [poamId]);
-        const poamLabels = rowPoamLabels.map(row => ({
-            poamId: row.poamId,
-            labelId: row.labelId,
-            labelName: row.labelName,
-        }));
-        return poamLabels;
-    });
+    return await withConnection(connection => loadOne(connection, loadPoamLabels, poamId));
 };
 
 module.exports.getPoamLabelsByLabel = async function getPoamLabelsByLabel(labelId) {

@@ -152,6 +152,7 @@ const setupUser = async function (req, _res, next) {
 
             const currentUserData = await UserService.getUserByUserName(req.userObject.userName);
             req.userObject.userId = currentUserData?.userId ?? null;
+            req.userObject.accountStatus = currentUserData?.accountStatus ?? null;
 
             const refreshFields = await handleUserDataRefresh(currentUserData, tokenPayload);
 

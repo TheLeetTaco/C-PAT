@@ -11,6 +11,25 @@
 const path = require('node:path');
 const logger = require('../utils/logger');
 const packageJson = require('../package.json');
+const accessPolicy = require('../utils/accessPolicy');
+const { sendError } = require('../utils/respond');
+
+/**
+ * Runs the account status check and the operation's collection access policy
+ * before its controller. The resolver runs after multipart parsing and request
+ * validation, so policies can read ids from multipart bodies.
+ */
+function withAccessPolicy(operationId, handler) {
+    return async function accessControlled(req, res, next) {
+        try {
+            await accessPolicy.enforce(operationId, req, require('../Services/utils').pool);
+        } catch (error) {
+            return sendError(res, error);
+        }
+
+        return handler(req, res, next);
+    };
+}
 
 function modulePathResolver(handlersPath, route, apiDoc) {
     const pathKey = route.openApiRoute.substring(route.basePath.length);
@@ -22,7 +41,7 @@ function modulePathResolver(handlersPath, route, apiDoc) {
     if (handler[method] === undefined) {
         throw new Error(`Could not find a [${method}] function in ${modulePath} when trying to route [${route.method} ${route.expressRoute}].`);
     }
-    return handler[method];
+    return withAccessPolicy(method, handler[method]);
 }
 
 function buildResponseValidationConfig() {

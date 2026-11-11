@@ -90,7 +90,7 @@ module.exports.postPoamMilestone = async function postPoamMilestone(poamId, req)
     const assignedTeamIds = req.body.assignedTeamIds || [];
 
     return await withConnection(async connection => {
-        let sql_query = `INSERT INTO ${config.database.schema}.poamMilestones (poamId, milestoneDate, milestoneComments, milestoneChangeComments, milestoneChangeDate, milestoneStatus) VALUES (?, ?, ?, ?, ?, ?)`;
+        let sql_query = `INSERT INTO ${config.database.schema}.poammilestones (poamId, milestoneDate, milestoneComments, milestoneChangeComments, milestoneChangeDate, milestoneStatus) VALUES (?, ?, ?, ?, ?, ?)`;
         let [result] = await connection.query(sql_query, [
             poamId,
             req.body.milestoneDate,
@@ -107,7 +107,7 @@ module.exports.postPoamMilestone = async function postPoamMilestone(poamId, req)
             await connection.query(teamSql, [milestoneId, teamId]);
         }
 
-        let sql = `SELECT * FROM ${config.database.schema}.poamMilestones WHERE milestoneId = ?`;
+        let sql = `SELECT * FROM ${config.database.schema}.poammilestones WHERE milestoneId = ?`;
         let [rows] = await connection.query(sql, [milestoneId]);
 
         const poamMilestone = { ...rows[0], assignedTeamIds };
@@ -183,7 +183,7 @@ module.exports.putPoamMilestone = async function putPoamMilestone(poamId, milest
             await connection.query(teamSql, [milestoneId, teamId]);
         }
 
-        sql_query = `SELECT * FROM ${config.database.schema}.poamMilestones WHERE poamId = ?;`;
+        sql_query = `SELECT * FROM ${config.database.schema}.poammilestones WHERE poamId = ?;`;
         let [rows] = await connection.query(sql_query, [poamId]);
 
         const poamMilestone = rows.map(row => ({ ...row }));
@@ -193,12 +193,12 @@ module.exports.putPoamMilestone = async function putPoamMilestone(poamId, milest
 
         if (normalizeDate(existingMilestone[0].milestoneDate) !== normalizeDate(req.body.milestoneDate)) {
             actionParts.push(`Previous Milestone Date: ${normalizeDate(existingMilestone[0].milestoneDate)}<br>
-New Milestone Date: ${normalizeDate(req.body.milestoneChangeDate)}`);
+New Milestone Date: ${normalizeDate(req.body.milestoneDate)}`);
         }
 
         if (existingMilestone[0].milestoneComments !== req.body.milestoneComments) {
             actionParts.push(`Previous Milestone Comment: ${existingMilestone[0].milestoneComments}<br>
-New Milestone Comment: ${req.body.milestoneChangeComments}`);
+New Milestone Comment: ${req.body.milestoneComments}`);
         }
 
         if (existingMilestone[0].milestoneStatus !== req.body.milestoneStatus) {
@@ -227,7 +227,8 @@ module.exports.deletePoamMilestone = async function deletePoamMilestone(poamId, 
         const deleteSql = `DELETE FROM ${config.database.schema}.poammilestones WHERE poamId = ? AND milestoneId = ?`;
         await connection.query(deleteSql, [poamId, milestoneId]);
 
-        const action = req.body.extension === true ? 'Extension milestone deleted.' : 'POAM milestone deleted.';
+        // The spec declares no body for this DELETE, so req.body may be undefined.
+        const action = req.body?.extension === true ? 'Extension milestone deleted.' : 'POAM milestone deleted.';
 
         const logSql = `INSERT INTO ${config.database.schema}.poamlogs (poamId, action, userId) VALUES (?, ?, ?)`;
         await connection.query(logSql, [poamId, action, req.userObject.userId]);

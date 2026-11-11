@@ -75,7 +75,16 @@ module.exports.getCollectionBasicList = async function getCollectionBasicList() 
     });
 };
 
+/** Collection create and update change what every member sees (type, origin scan), so they are admin-only like delete. */
+function assertAdmin(req) {
+    if (req.userObject?.isAdmin !== true) {
+        throw new SmError.PrivilegeError('Administrative privileges are required to create or modify collections.');
+    }
+}
+
 module.exports.postCollection = async function postCollection(req) {
+    assertAdmin(req);
+
     if (!req.body.collectionName) {
         throw new SmError.ClientError('collectionName is required');
     }
@@ -116,10 +125,14 @@ module.exports.postCollection = async function postCollection(req) {
 };
 
 module.exports.putCollection = async function putCollection(req) {
+    assertAdmin(req);
+
     if (!req.body.collectionId) {
         throw new SmError.ClientError('collectionId is required');
     }
-    if (!req.body.collectionName) req.body.collectionName = undefined;
+    if (!req.body.collectionName) {
+        throw new SmError.ClientError('collectionName is required');
+    }
     if (!req.body.description) req.body.description = '';
     if (!req.body.collectionType) req.body.collectionType = 'C-PAT';
     if (req.body.collectionType === 'C-PAT') {

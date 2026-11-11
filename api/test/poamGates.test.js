@@ -351,3 +351,94 @@ test('postPoam lets a write-level caller create a Draft POAM through to the guar
         await assert.rejects(() => poamService.postPoam(fakeReq({ body: postPoamBody() })), REACHED_BODY);
     });
 });
+
+test('deletePoam lets an admin without a collection permission row through to the delete', async () => {
+    const poamService = require('../Services/poamService');
+    const connection = fakeConnection({ poam: { poamId: 512, collectionId: 5 } });
+
+    await withPool(connection, async () => {
+        await assert.rejects(() => poamService.deletePoam(fakeReq({ isAdmin: true, params: { poamId: 512 } })), REACHED_BODY);
+    });
+
+    assert.equal(connection.rolledBack, true);
+});
+
+test('deletePoam denies a read-level caller before deleting anything', async () => {
+    const poamService = require('../Services/poamService');
+    const connection = fakeConnection({ access: { 5: 1 }, poam: { poamId: 512, collectionId: 5 } });
+
+    await withPool(connection, async () => {
+        await rejectsPrivilege(() => poamService.deletePoam(fakeReq({ params: { poamId: 512 } })));
+    });
+
+    assert.deepEqual(mutatingQueries(connection), []);
+});
+
+test('postCollection and putCollection require an admin before touching the database', async () => {
+    const collectionService = require('../Services/collectionService');
+    const connection = fakeConnection();
+    const body = { collectionId: 5, collectionName: 'Renamed', collectionType: 'Nessus', originCollectionId: 42 };
+
+    await withPool(connection, async () => {
+        await rejectsPrivilege(() => collectionService.postCollection(fakeReq({ body: { ...body } })));
+        await rejectsPrivilege(() => collectionService.putCollection(fakeReq({ body: { ...body } })));
+    });
+
+    assert.deepEqual(connection.queries, []);
+});
+
+/** Plays the putPoamApprover transaction against an approver row whose current status is `previousStatus` (null for no row). */
+function reviewConnection({ previousStatus, hqs = 0 }) {
+    const queries = [];
+    const respond = sql => {
+        if (sql.includes('collectionpermissions')) return [{ accessLevel: 3 }];
+        if (/FROM \S+\.poam WHERE poamId = \? FOR UPDATE/.test(sql)) return [{ submitterId: 11, rawSeverity: 'CAT II - Medium', hqs, collectionId: 5 }];
+        if (sql.includes('FROM') && sql.includes('poamapprovers')) return previousStatus ? [{ poamId: 512, userId: 7, approvalStatus: previousStatus }] : [];
+        if (/SELECT points/i.test(sql)) return [{ points: 100 }];
+
+        return [];
+    };
+
+    return {
+        queries,
+        beginTransaction: async () => {},
+        commit: async () => {},
+        rollback: async () => {},
+        release: () => {},
+        query: async (sql, params) => {
+            queries.push({ sql, params });
+
+            return [respond(sql)];
+        },
+    };
+}
+
+function submitterPointAwards(connection) {
+    return connection.queries.filter(({ sql, params }) => /UPDATE \S+\.user SET points/i.test(sql) && params?.includes(11));
+}
+
+test('putPoamApprover awards the submitter review points only when the review status changes', async () => {
+    const poamApproverService = require('../Services/poamApproverService');
+    const review = { poamId: 512, userId: 7, approvalStatus: 'Approved', hqs: false };
+
+    const repeated = reviewConnection({ previousStatus: 'Approved' });
+    await withPool(repeated, () => poamApproverService.putPoamApprover(fakeReq({ body: { ...review } })));
+    assert.equal(submitterPointAwards(repeated).length, 0, 're-submitting the same approval earns nothing');
+
+    const changed = reviewConnection({ previousStatus: 'Not Reviewed' });
+    await withPool(changed, () => poamApproverService.putPoamApprover(fakeReq({ body: { ...review } })));
+    assert.equal(submitterPointAwards(changed).length, 1);
+});
+
+test('putPoamApprover records the review of an approval-level member who was not on the approver list', async () => {
+    const poamApproverService = require('../Services/poamApproverService');
+    const connection = reviewConnection({ previousStatus: null });
+
+    await withPool(connection, () => poamApproverService.putPoamApprover(fakeReq({ body: { poamId: 512, userId: 7, approvalStatus: 'Approved' } })));
+
+    const write = connection.queries.find(({ sql }) => /INSERT INTO \S+\.poamapprovers/.test(sql));
+
+    assert.ok(write, 'the review is written as a row');
+    assert.match(write.sql, /ON DUPLICATE KEY UPDATE/);
+    assert.deepEqual(write.params.slice(0, 3), [512, 7, 'Approved']);
+});

@@ -20,7 +20,7 @@ const poamMilestoneService = require('./poamMilestoneService');
 const poamLabelService = require('./poamLabelService');
 const poamTeamMitigationService = require('./poamTeamMitigationService');
 const { getPoamApproverRecipients } = require('./poamApproverRecipients');
-const { APPROVAL_ACCESS_LEVEL, WRITE_ACCESS_LEVEL, approvalLevelForSeverity, assertCollectionAccessLevel } = require('./poamAccess');
+const { APPROVAL_ACCESS_LEVEL, WRITE_ACCESS_LEVEL, approvalLevelForSeverity, assertCollectionAccessLevel, assertPoamAccessLevel } = require('./poamAccess');
 
 async function withConnection(callback) {
     const connection = await dbUtils.pool.getConnection();
@@ -893,18 +893,7 @@ module.exports.deletePoam = async function deletePoam(req) {
     }
 
     return await withConnection(async connection => {
-        let validatePermissionsSql = `
-            SELECT cp.accessLevel
-            FROM ${config.database.schema}.collectionpermissions cp
-            JOIN ${config.database.schema}.poam p ON cp.collectionId = p.collectionId
-            WHERE cp.userId = ? AND p.poamId = ?
-        `;
-
-        const [rows] = await connection.query(validatePermissionsSql, [req.userObject.userId, req.params.poamId]);
-
-        if (rows.length === 0 || rows[0].accessLevel < 2) {
-            throw new SmError.PrivilegeError('User does not have permission to delete this POAM');
-        }
+        await assertPoamAccessLevel(connection, req, req.params.poamId, WRITE_ACCESS_LEVEL, 'User does not have permission to delete this POAM');
 
         await connection.beginTransaction();
         try {

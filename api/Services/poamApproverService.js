@@ -101,7 +101,12 @@ async function getPoamForReview(connection, poamId) {
     return rows[0];
 }
 
-async function applyHighQualitySubmission(connection, poamId, submitterId, currentHqs, requestedHqs) {
+/**
+ * The HQS bonus is tied to the HQS flag flipping, so it is earned once. The
+ * plain review bonus requires the reviewer's status to change, so
+ * re-submitting the same review earns the submitter nothing.
+ */
+async function applyHighQualitySubmission(connection, poamId, submitterId, currentHqs, requestedHqs, statusChanged) {
     const submitterPoints = await getUserPoints(connection, submitterId);
     const wasHighQuality = normalizeBoolean(currentHqs);
     const isHighQuality = normalizeBoolean(requestedHqs);
@@ -123,6 +128,8 @@ async function applyHighQualitySubmission(connection, poamId, submitterId, curre
         await setPoamHqs(connection, poamId, 0);
         return;
     }
+
+    if (!statusChanged) return;
 
     await awardPoints(
         connection,
@@ -299,19 +306,26 @@ module.exports.putPoamApprover = async function putPoamApprover(req) {
 
                 const poam = await getPoamForReview(connection, poamId);
                 const isNewOrChanged = await isNewOrChangedApproval(connection, poamId, userId, approvalStatus);
+                const [previous] = await connection.query(`SELECT approvalStatus FROM ${config.database.schema}.poamapprovers WHERE poamId = ? AND userId = ?`, [
+                    poamId,
+                    userId,
+                ]);
+                const statusChanged = previous[0]?.approvalStatus !== approvalStatus;
                 await awardApproverReviewPoints(connection, poamId, userId, isNewOrChanged);
 
+                // The approve page lets any approval-level member review, listed or not. An UPDATE alone
+                // left no record of an unlisted reviewer while the POAM status still changed.
                 let sql_query = `
-                    UPDATE ${config.database.schema}.poamapprovers
-                    SET approvalStatus = ?, approvedDate = ?, comments = ?
-                    WHERE poamId = ? AND userId = ?;
+                    INSERT INTO ${config.database.schema}.poamapprovers (poamId, userId, approvalStatus, approvedDate, comments)
+                    VALUES (?, ?, ?, ?, ?) AS incoming
+                    ON DUPLICATE KEY UPDATE approvalStatus = incoming.approvalStatus, approvedDate = incoming.approvedDate, comments = incoming.comments;
                 `;
-                await connection.query(sql_query, [approvalStatus, req.body.approvedDate, req.body.comments, poamId, userId]);
+                await connection.query(sql_query, [poamId, userId, approvalStatus, req.body.approvedDate, req.body.comments]);
 
                 const fullName = await getUserFullName(connection, userId);
 
                 if (isPositiveReview(approvalStatus)) {
-                    await applyHighQualitySubmission(connection, poamId, poam.submitterId, poam.hqs, req.body.hqs);
+                    await applyHighQualitySubmission(connection, poamId, poam.submitterId, poam.hqs, req.body.hqs, statusChanged);
                     await notifySubmitterOfReview(connection, poamId, poam.submitterId, fullName, normalizeBoolean(req.body.hqs));
                 }
 

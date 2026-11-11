@@ -20,11 +20,26 @@ module.exports.getPoamAttachmentsByPoamId = async function getPoamAttachmentsByP
     }
 };
 
+/**
+ * Raw filenames broke the header: setHeader throws on characters above U+00FF
+ * (CJK, emoji), and a quote ended the value early. Browsers that understand
+ * RFC 5987 use filename*; the ASCII fallback covers the rest.
+ */
+function contentDisposition(filename) {
+    const name = String(filename || 'attachment');
+    const fallback = name.replaceAll(/[^\x20-\x7E]|["\\]/g, '_');
+    const encoded = encodeURIComponent(name).replaceAll(/['()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+    return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
+module.exports.contentDisposition = contentDisposition;
+
 module.exports.downloadPoamAttachment = async function downloadPoamAttachment(req, res) {
     try {
         const attachment = await poamAttachmentService.downloadPoamAttachment(req);
         res.setHeader('Content-Type', attachment.mimeType);
-        res.setHeader('Content-Disposition', `attachment; filename="${attachment.filename}"`);
+        res.setHeader('Content-Disposition', contentDisposition(attachment.filename));
         res.setHeader('Content-Length', attachment.fileSize);
         res.status(200).send(attachment.fileContent);
     } catch (error) {

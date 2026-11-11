@@ -765,11 +765,7 @@ export class TenableSelectedVulnerabilitiesComponent implements OnInit {
       this.otherReferences.set([]);
     }
 
-    if (Array.isArray(pluginData.vprContext)) {
-      this.parseVprContext(pluginData.vprContext);
-    } else {
-      this.parsedVprContext.set([]);
-    }
+    this.parseVprContext(pluginData.vprContext);
   }
 
   async onPoamIconClick(vulnerability: any, event: Event) {
@@ -822,7 +818,7 @@ export class TenableSelectedVulnerabilitiesComponent implements OnInit {
     }
   }
 
-  parseVprContext(vprContext: string): void {
+  parseVprContext(vprContext: Parameters<typeof parseVprContext>[0]): void {
     this.parsedVprContext.set(parseVprContext(vprContext));
   }
 

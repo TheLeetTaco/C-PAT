@@ -119,7 +119,6 @@ export class TenableVulnerabilitiesComponent implements OnInit {
   iavReferences = signal<Reference[]>([]);
   otherReferences = signal<Reference[]>([]);
   allVulnerabilities = signal<any[]>([]);
-  iavInfo: { [key: number]: IAVInfo | undefined } = {};
   pluginData = signal<any>(null);
   assetOptions: IdAndName[] = [];
   familyOptions = signal<IdAndName[]>([]);
@@ -1302,7 +1301,8 @@ export class TenableVulnerabilitiesComponent implements OnInit {
           detail: `Error fetching tenable asset filter data: ${getErrorMessage(error)}`
         });
 
-        return EMPTY;
+        // Emit a fallback so the forkJoin in ngOnInit still completes and clears the loading state.
+        return of([]);
       })
     );
   }
@@ -1324,7 +1324,8 @@ export class TenableVulnerabilitiesComponent implements OnInit {
           detail: `Error fetching audit file data: ${getErrorMessage(error)}`
         });
 
-        return EMPTY;
+        // Emit a fallback so the forkJoin in ngOnInit still completes and clears the loading state.
+        return of([]);
       })
     );
   }
@@ -1348,7 +1349,8 @@ export class TenableVulnerabilitiesComponent implements OnInit {
           detail: `Error fetching plugin family data: ${getErrorMessage(error)}`
         });
 
-        return EMPTY;
+        // Emit a fallback so the forkJoin in ngOnInit still completes and clears the loading state.
+        return of([]);
       })
     );
   }
@@ -1370,7 +1372,8 @@ export class TenableVulnerabilitiesComponent implements OnInit {
           detail: `Error fetching scan policy plugin data: ${getErrorMessage(error)}`
         });
 
-        return EMPTY;
+        // Emit a fallback so the forkJoin in ngOnInit still completes and clears the loading state.
+        return of([]);
       })
     );
   }
@@ -1392,7 +1395,8 @@ export class TenableVulnerabilitiesComponent implements OnInit {
           detail: `Error fetching tenable user data: ${getErrorMessage(error)}`
         });
 
-        return EMPTY;
+        // Emit a fallback so the forkJoin in ngOnInit still completes and clears the loading state.
+        return of([]);
       })
     );
   }
@@ -2544,20 +2548,14 @@ export class TenableVulnerabilitiesComponent implements OnInit {
         throw new Error('Plugin data not available');
       }
 
-      const pluginIAVData = this.iavInfo[this.pluginData().id];
-      let formattedIavComplyByDate = null;
-
-      if (pluginIAVData?.navyComplyDate) {
-        const complyDate = new Date(pluginIAVData.navyComplyDate);
-
-        formattedIavComplyByDate = format(complyDate, 'yyyy-MM-dd');
-      }
+      // The row already carries its IAV data (set in loadVulnerabilitiesLazy), with navyComplyDate parsed to a Date.
+      const formattedIavComplyByDate = vulnerability.navyComplyDate ? format(vulnerability.navyComplyDate, 'yyyy-MM-dd') : null;
 
       this.router.navigate(['/poams/poam-details/ADDPOAM'], {
         state: {
           vulnerabilitySource: 'Assured Compliance Assessment Solution (ACAS) Nessus Scanner',
           pluginData: this.pluginData(),
-          iavNumber: pluginIAVData?.iav,
+          iavNumber: vulnerability.iav ?? undefined,
           iavComplyByDate: formattedIavComplyByDate
         }
       });
@@ -2631,11 +2629,7 @@ export class TenableVulnerabilitiesComponent implements OnInit {
               this.otherReferences.set([]);
             }
 
-            if (Array.isArray(this.pluginData()?.vprContext?.length > 0)) {
-              this.parseVprContext(this.pluginData().vprContext);
-            } else {
-              this.parsedVprContext.set([]);
-            }
+            this.parseVprContext(this.pluginData()?.vprContext);
 
             this.selectedVulnerability.set(vulnerability);
 
@@ -2657,7 +2651,7 @@ export class TenableVulnerabilitiesComponent implements OnInit {
     });
   }
 
-  parseVprContext(vprContext: string): void {
+  parseVprContext(vprContext: Parameters<typeof parseVprContext>[0]): void {
     this.parsedVprContext.set(parseVprContext(vprContext));
   }
 
@@ -2717,7 +2711,8 @@ export class TenableVulnerabilitiesComponent implements OnInit {
           detail: `Error loading POAM data: ${getErrorMessage(error)}`
         });
 
-        return EMPTY;
+        // Emit a fallback so the forkJoin in ngOnInit still completes and clears the loading state.
+        return of(this.existingPoamPluginIDs);
       })
     );
   }

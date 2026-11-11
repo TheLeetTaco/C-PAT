@@ -13,7 +13,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { describe, it, expect, beforeEach, beforeAll, afterEach, vi } from 'vitest';
-import { of, throwError, Subject, BehaviorSubject } from 'rxjs';
+import { of, throwError, Subject, BehaviorSubject, forkJoin } from 'rxjs';
 import { MessageService } from 'primeng/api';
 import { TenableVulnerabilitiesComponent } from './tenableVulnerabilities.component';
 import { CustomFilter } from '../../../../../common/models/tenable.model';
@@ -1520,6 +1520,21 @@ describe('TenableVulnerabilitiesComponent', () => {
       component.loadAssetOptions().subscribe({ error: () => {} });
       expect(mockMessageService.add).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' }));
     });
+
+    it('should emit an empty fallback on failure so the filter-list forkJoin still completes', () => {
+      mockIntegrationService.getTenableAssetsFilter.mockReturnValue(throwError(() => new Error('fail')));
+
+      let completed = false;
+      let emitted: unknown;
+
+      forkJoin([component.loadAssetOptions(), of('other loader')]).subscribe({
+        next: (values) => (emitted = values),
+        complete: () => (completed = true)
+      });
+
+      expect(emitted).toEqual([[], 'other loader']);
+      expect(completed).toBe(true);
+    });
   });
 
   describe('loadFamilyOptions', () => {
@@ -1555,7 +1570,8 @@ describe('TenableVulnerabilitiesComponent', () => {
 
       component.loadPoamAssociations().subscribe({ next, error: () => {} });
 
-      expect(next).not.toHaveBeenCalled();
+      // A fallback is emitted so the forkJoin of filter-list loaders still completes.
+      expect(next).toHaveBeenCalledWith(component.existingPoamPluginIDs);
       expect(mockMessageService.add).toHaveBeenCalledWith(
         expect.objectContaining({
           severity: 'error',

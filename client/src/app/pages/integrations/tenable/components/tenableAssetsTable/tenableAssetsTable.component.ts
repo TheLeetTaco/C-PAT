@@ -30,6 +30,7 @@ import { getErrorMessage } from '../../../../../common/utils/error-utils';
 import { AssetDeltaService } from '../../../../admin/asset-delta/asset-delta.service';
 import { MultiSelectDirective } from '../../../../../common/directives/multi-select.directive';
 import { IntegrationService } from '../../../integration.service';
+import { parseVprContext } from '../../utils/tenable-vulnerability.utils';
 import { format } from 'date-fns';
 
 interface Reference {
@@ -580,11 +581,7 @@ export class TenableAssetsTableComponent implements OnInit, AfterViewInit {
             this.otherReferences.set([]);
           }
 
-          if (Array.isArray(pluginData.vprContext)) {
-            this.parseVprContext(pluginData.vprContext);
-          } else {
-            this.parsedVprContext.set([]);
-          }
+          this.parseVprContext(pluginData.vprContext);
 
           this.selectedVulnerability.set(vulnerability);
           this.displayDialog.set(true);
@@ -631,13 +628,8 @@ export class TenableAssetsTableComponent implements OnInit, AfterViewInit {
     }
   }
 
-  parseVprContext(vprContext: string) {
-    try {
-      this.parsedVprContext.set(JSON.parse(vprContext));
-    } catch (error) {
-      console.error('Failed to parse VPR context:', error);
-      this.parsedVprContext.set([]);
-    }
+  parseVprContext(vprContext: Parameters<typeof parseVprContext>[0]) {
+    this.parsedVprContext.set(parseVprContext(vprContext));
   }
 
   parseReferences(xrefs: string) {

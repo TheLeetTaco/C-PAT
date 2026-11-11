@@ -49,10 +49,10 @@ module.exports.getAAPackage = async function getAAPackage(req) {
 module.exports.postAAPackage = async function postAAPackage(req) {
     return await withConnection(async connection => {
         let sql_query = `INSERT INTO ${config.database.schema}.aapackages (aapackage) VALUES (?)`;
-        await connection.query(sql_query, [req.body.aaPackage]);
+        const [inserted] = await connection.query(sql_query, [req.body.aaPackage]);
 
-        let sql = `SELECT * FROM ${config.database.schema}.aapackages WHERE aaPackage = ?`;
-        let [rowAAPackage] = await connection.query(sql, [req.body.aaPackage]);
+        let sql = `SELECT * FROM ${config.database.schema}.aapackages WHERE aaPackageId = ?`;
+        let [rowAAPackage] = await connection.query(sql, [inserted.insertId]);
 
         const AAPackage = {
             aaPackageId: rowAAPackage[0].aaPackageId,

@@ -62,10 +62,10 @@ module.exports.getTenableFilter = async function getTenableFilter(req) {
 module.exports.postTenableFilter = async function postTenableFilter(req) {
     return await withConnection(async connection => {
         let sql_query = `INSERT INTO ${config.database.schema}.tenablefilters (filterName, filter, collectionId, createdBy) VALUES (?, ?, ?, ?)`;
-        await connection.query(sql_query, [req.body.filterName, req.body.filter, req.params.collectionId, req.userObject.userName]);
+        const [inserted] = await connection.query(sql_query, [req.body.filterName, req.body.filter, req.params.collectionId, req.userObject.userName]);
 
-        let sql = `SELECT * FROM ${config.database.schema}.tenablefilters WHERE filterName = ? AND collectionId = ?`;
-        let [rowTenableFilter] = await connection.query(sql, [req.body.filterName, req.params.collectionId]);
+        let sql = `SELECT * FROM ${config.database.schema}.tenablefilters WHERE filterId = ?`;
+        let [rowTenableFilter] = await connection.query(sql, [inserted.insertId]);
 
         const message = {
             filterId: rowTenableFilter[0].filterId,

@@ -83,7 +83,7 @@ module.exports.postAsset = async function postAsset(req) {
             collectionId, description, ipAddress, macAddress)
             VALUES (?, ?, ?, ?, ?, ?)
         `;
-        await connection.query(sql_query, [
+        const [inserted] = await connection.query(sql_query, [
             req.body.assetName,
             req.body.fullyQualifiedDomainName,
             req.body.collectionId,
@@ -91,13 +91,14 @@ module.exports.postAsset = async function postAsset(req) {
             req.body.ipAddress,
             req.body.macAddress,
         ]);
-        let sql = `SELECT * FROM ${config.database.schema}.asset WHERE assetName = ?`;
-        let [rowAsset] = await connection.query(sql, [req.body.assetName]);
+        // Asset names repeat across collections, so read back the row just inserted rather than by name.
+        let sql = `SELECT * FROM ${config.database.schema}.asset WHERE assetId = ?`;
+        let [rowAsset] = await connection.query(sql, [inserted.insertId]);
         if (req.body.labels) {
             let labels = req.body.labels;
             for (let label of labels) {
                 let sql_query = `
-                    INSERT INTO ${config.database.schema}.assetLabels (assetId, labelId)
+                    INSERT INTO ${config.database.schema}.assetlabels (assetId, labelId)
                     VALUES (?, ?)
                 `;
                 await connection.query(sql_query, [rowAsset[0].assetId, label.labelId]);

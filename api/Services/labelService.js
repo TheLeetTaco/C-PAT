@@ -51,10 +51,10 @@ module.exports.getLabel = async function getLabel(req) {
 module.exports.postLabel = async function postLabel(req) {
     return await withConnection(async connection => {
         let sql_query = `INSERT INTO ${config.database.schema}.label (labelName, description, collectionId) VALUES (?, ?, ?)`;
-        await connection.query(sql_query, [req.body.labelName, req.body.description, req.params.collectionId]);
+        const [inserted] = await connection.query(sql_query, [req.body.labelName, req.body.description, req.params.collectionId]);
 
-        let sql = `SELECT * FROM ${config.database.schema}.label WHERE labelName = ? AND collectionId = ?`;
-        let [rowLabel] = await connection.query(sql, [req.body.labelName, req.params.collectionId]);
+        let sql = `SELECT * FROM ${config.database.schema}.label WHERE labelId = ?`;
+        let [rowLabel] = await connection.query(sql, [inserted.insertId]);
 
         const message = {
             labelId: rowLabel[0].labelId,

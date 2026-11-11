@@ -151,7 +151,7 @@ const setupUser = async function (req, _res, next) {
 
             req.userObject = buildUserObject(tokenPayload);
 
-            const currentUserData = await UserService.getUserByUserName(req.userObject.userName);
+            const currentUserData = await UserService.getAuthUserByUserName(req.userObject.userName);
             req.userObject.userId = currentUserData?.userId ?? null;
             req.userObject.accountStatus = currentUserData?.accountStatus ?? null;
 

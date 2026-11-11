@@ -23,6 +23,19 @@ async function withConnection(callback) {
     }
 }
 
+function groupByUser(rows) {
+    const groups = new Map();
+
+    for (const row of rows) {
+        const list = groups.get(row.userId);
+
+        if (list) list.push(row);
+        else groups.set(row.userId, [row]);
+    }
+
+    return groups;
+}
+
 module.exports.getUsers = async function getUsers(elevate, req) {
     if (!elevate || req.userObject.isAdmin !== true) {
         throw new SmError.PrivilegeError('Elevate parameter is required');
@@ -32,18 +45,22 @@ module.exports.getUsers = async function getUsers(elevate, req) {
         const allUsersSql = `SELECT * FROM ${config.database.schema}.user`;
         const [allUsersRows] = await connection.query(allUsersSql);
 
+        // Two queries in total, grouped by user, instead of two queries per user.
+        const [allPermissionRows] = await connection.query(`SELECT userId, collectionId, accessLevel FROM ${config.database.schema}.collectionpermissions`);
+        const [allAssignedTeamRows] = await connection.query(`SELECT userId, assignedTeamId, accessLevel FROM ${config.database.schema}.userassignedteams`);
+        const permissionsByUser = groupByUser(allPermissionRows);
+        const assignedTeamsByUser = groupByUser(allAssignedTeamRows);
+
         return await Promise.all(
             allUsersRows.map(async user => {
-                const permissionsSql = `SELECT * FROM ${config.database.schema}.collectionpermissions WHERE userId = ?`;
-                const [permissionRows] = await connection.query(permissionsSql, [user.userId]);
+                const permissionRows = permissionsByUser.get(user.userId) ?? [];
                 const permissions = permissionRows.map(permission => ({
                     userId: permission.userId,
                     collectionId: permission.collectionId,
                     accessLevel: permission.accessLevel,
                 }));
 
-                const assignedTeamSql = `SELECT * FROM ${config.database.schema}.userassignedteams WHERE userId = ?`;
-                const [assignedTeamsRows] = await connection.query(assignedTeamSql, [user.userId]);
+                const assignedTeamsRows = assignedTeamsByUser.get(user.userId) ?? [];
                 const assignedTeams = assignedTeamsRows.map(assignedTeam => ({
                     assignedTeamId: assignedTeam.assignedTeamId,
                     accessLevel: assignedTeam.accessLevel,
@@ -238,6 +255,20 @@ module.exports.getUserByUserID = async function getUserByUserID(req, elevate) {
     });
 };
 
+/**
+ * The fields setupUser needs on every request. getUserByUserName also loads
+ * every column plus the user's collection permissions, which the auth path
+ * discarded; this is one narrow query instead of two.
+ */
+module.exports.getAuthUserByUserName = async function getAuthUserByUserName(userName) {
+    return await withConnection(async connection => {
+        const sql = `SELECT userId, lastAccess, lastClaims, points, accountStatus FROM ${config.database.schema}.user WHERE userName = ?`;
+        const [rows] = await connection.query(sql, [userName]);
+
+        return rows[0];
+    });
+};
+
 module.exports.getUserByUserName = async function getUserByUserName(userName) {
     return await withConnection(async connection => {
         let sql = `SELECT * FROM ${config.database.schema}.user WHERE userName = ?`;
@@ -348,29 +379,23 @@ module.exports.updateUserPoints = async function updateUserPoints(elevate, req) 
 
 module.exports.hourlyPoints = async function hourlyPoints(userId) {
     return await withConnection(async connection => {
-        let findUserSql = `SELECT points from ${config.database.schema}.user WHERE userId = ?`;
-        const [response] = await connection.query(findUserSql, [userId]);
+        // One atomic increment; reading then writing points could drop concurrent awards.
+        const [result] = await connection.query(`UPDATE ${config.database.schema}.user SET points = points + 1 WHERE userId = ?`, [userId]);
 
-        if (response.length === 0) {
+        if (result.affectedRows === 0) {
             throw new SmError.NotFoundError('User not found');
         }
-
-        let sql = `UPDATE ${config.database.schema}.user SET points = ? WHERE userId = ?`;
-        await connection.query(sql, [response[0].points + 1, userId]);
     });
 };
 
 module.exports.dailyPoints = async function dailyPoints(userId) {
     return await withConnection(async connection => {
-        let findUserSql = `SELECT points from ${config.database.schema}.user WHERE userId = ?`;
-        const [response] = await connection.query(findUserSql, [userId]);
+        // One atomic increment; reading then writing points could drop concurrent awards.
+        const [result] = await connection.query(`UPDATE ${config.database.schema}.user SET points = points + 5 WHERE userId = ?`, [userId]);
 
-        if (response.length === 0) {
+        if (result.affectedRows === 0) {
             throw new SmError.NotFoundError('User not found');
         }
-
-        let sql = `UPDATE ${config.database.schema}.user SET points = ? WHERE userId = ?`;
-        await connection.query(sql, [response[0].points + 5, userId]);
     });
 };
 

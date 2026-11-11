@@ -90,7 +90,7 @@ export class PoamDataService {
 
           if (allAssets.length === 0 && poamAssets?.length > 0) {
             this.messageService.add({
-              severity: 'warning',
+              severity: 'warn',
               summary: 'Warning',
               detail: `No assets found with vulnerabilityId: ${poam.vulnerabilityId}`
             });

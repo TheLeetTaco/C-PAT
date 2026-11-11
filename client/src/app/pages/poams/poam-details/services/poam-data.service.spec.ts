@@ -188,7 +188,7 @@ describe('PoamDataService', () => {
         const result = await firstValueFrom(service.loadAssets('STIG Manager', 50, poam, 100));
 
         expect(result.externalAssets).toEqual([]);
-        expect(mockMessageService.add).toHaveBeenCalledWith(expect.objectContaining({ severity: 'warning', summary: 'Warning' }));
+        expect(mockMessageService.add).toHaveBeenCalledWith(expect.objectContaining({ severity: 'warn', summary: 'Warning' }));
       });
 
       it('should handle STIG Manager API errors', async () => {

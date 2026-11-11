@@ -77,9 +77,8 @@ function buildProxyHandler(resolveUpstreamPath) {
 
             return proxyReqOpts;
         },
-        userResDecorator: function (_proxyRes, proxyResData) {
-            return proxyResData;
-        },
+        // No userResDecorator: any decorator turns off streaming, so every analysis response
+        // (up to 50,000 rows) was buffered and gunzipped then re-gzipped just to be returned unchanged.
         proxyErrorHandler: function (err, res, next) {
             const detail = `Tenable request failed: ${describeUpstreamError(err)}`;
 

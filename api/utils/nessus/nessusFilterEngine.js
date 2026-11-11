@@ -53,13 +53,48 @@ function negate(operator, predicate) {
 }
 
 const MAX_PATTERN_LENGTH = 256;
-/** Quantified groups or stacked quantifiers are the shapes that backtrack catastrophically. */
-const UNSAFE_PATTERN = /\)[*+{]|[*+}][*+]/;
+/** Text beyond this many characters is not searched by pcre filters, which bounds the cost of a single test. */
+const MAX_PCRE_INPUT = 16 * 1024;
+/** Total time one request may spend in pcre tests before the remaining tests are skipped. */
+const PCRE_BUDGET_MS = 1000;
 
-/** Compiles a caller-supplied pattern, refusing ones that could stall the event loop. */
-function regex(pattern, flags = 'i') {
-    if (pattern.length > MAX_PATTERN_LENGTH || UNSAFE_PATTERN.test(pattern)) return null;
+/**
+ * Rejects pattern shapes whose matching time grows faster than quadratically:
+ * quantified groups, backreferences, and more than one unbounded quantifier
+ * (each extra `*`, `+` or `{n,}` multiplies the backtracking by the input length).
+ */
+function isSafePattern(pattern) {
+    let unbounded = 0;
+    let inClass = false;
 
+    for (let i = 0; i < pattern.length; i += 1) {
+        const c = pattern[i];
+
+        if (c === '\\') {
+            if (!inClass && /[1-9k]/.test(pattern[i + 1] ?? '')) return false;
+            i += 1;
+            continue;
+        }
+        if (inClass) {
+            if (c === ']') inClass = false;
+            continue;
+        }
+        if (c === '[') {
+            inClass = true;
+            continue;
+        }
+
+        const quantifier = c === '*' || c === '+' || c === '{';
+
+        if (quantifier && pattern[i - 1] === ')') return false;
+        if (c === '*' || c === '+' || (c === '{' && /^\{\d*,\}/.test(pattern.slice(i)))) unbounded += 1;
+        if (unbounded > 1) return false;
+    }
+
+    return true;
+}
+
+function compile(pattern, flags = 'i') {
     try {
         return new RegExp(pattern, flags);
     } catch {
@@ -67,30 +102,69 @@ function regex(pattern, flags = 'i') {
     }
 }
 
+/** Compiles a caller-supplied pattern, refusing ones that could stall the event loop. */
+function regex(pattern, flags = 'i') {
+    if (pattern.length > MAX_PATTERN_LENGTH || !isSafePattern(pattern)) return null;
+
+    return compile(pattern, flags);
+}
+
+/** Wildcards come from escaped text joined by `.*` and are tested against short xref values, so they skip the pcre guard. */
 function wildcardToRegex(pattern) {
-    return regex(`^${pattern.split('*').map(escapeRegex).join('.*')}$`);
+    return compile(`^${pattern.split('*').map(escapeRegex).join('.*')}$`);
 }
 
 function escapeRegex(text) {
     return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
 
-function textMatcher(operator, value, getter) {
+/** Shared by every pcre filter in one request, so many findings cannot add up to a long stall. */
+function pcreBudget(warnings) {
+    return { spentMs: 0, exhausted: false, warnings };
+}
+
+function runPcre(re, text, budget) {
+    if (budget.exhausted) return false;
+
+    const start = performance.now();
+    const matched = re.test(String(text ?? '').slice(0, MAX_PCRE_INPUT));
+
+    budget.spentMs += performance.now() - start;
+
+    if (budget.spentMs > PCRE_BUDGET_MS) {
+        budget.exhausted = true;
+        budget.warnings.push('A pcre filter took too long to evaluate; remaining findings were treated as not matching. Use a more specific pattern.');
+    }
+
+    return matched;
+}
+
+function textMatcher(operator, value, getter, ctx) {
     if (operator === 'pcre') {
         const re = regex(String(value));
 
-        return f => (re ? re.test(getter(f)) : false);
+        if (!re) {
+            ctx.warnings.push(`The pcre pattern "${String(value).slice(0, 64)}" was refused because it is too long or could backtrack excessively.`);
+
+            return () => false;
+        }
+
+        return f => runPcre(re, getter(f), ctx.pcre);
     }
 
     const needles = tokens(value).map(t => t.toLowerCase());
-    const exact = operator === '=' || operator === '!=';
-    const match = f => {
+
+    if (operator === '=' || operator === '!=') {
+        const wanted = new Set(needles);
+
+        return negate(operator, f => wanted.has(String(getter(f) || '').toLowerCase()));
+    }
+
+    return negate(operator, f => {
         const haystack = String(getter(f) || '').toLowerCase();
 
-        return needles.some(n => (exact ? haystack === n : haystack.includes(n)));
-    };
-
-    return negate(operator, match);
+        return needles.some(n => haystack.includes(n));
+    });
 }
 
 function containsMatcher(operator, value, getter) {
@@ -282,10 +356,10 @@ function protocolMatcher(value) {
 }
 
 /** Host name filters accept exact, contains (~ or ~=), pcre and negated matches. */
-function nameMatcher(operator, value, getter) {
+function nameMatcher(operator, value, getter, ctx) {
     if (operator === '~' || operator === '~=') return containsMatcher('=', value, getter);
 
-    return textMatcher(operator, value, getter);
+    return textMatcher(operator, value, getter, ctx);
 }
 
 const PLUGIN_DATE_FIELDS = {
@@ -320,48 +394,50 @@ const XREF_FIELDS = {
     cceID: ['CCE'],
 };
 
-/** Builders for filters that need their own matching rules; each receives (operator, value, nowSeconds). */
+/** Builders for filters that need their own matching rules; each receives (operator, value, ctx). */
 const FILTER_BUILDERS = {
     pluginID: (operator, value) => {
+        if (operator === '>=' || operator === '<=') return numberMatcher(operator, value, f => Number(f.pluginID));
+
         const ids = new Set(tokens(value));
 
         return negate(operator, f => ids.has(f.pluginID));
     },
-    pluginName: (operator, value) =>
-        operator === 'pcre' || operator === '!=' ? textMatcher(operator, value, f => f.plugin.name) : containsMatcher(operator, value, f => f.plugin.name),
-    pluginText: (operator, value) =>
-        operator === 'pcre' ? textMatcher(operator, value, f => f.pluginOutput) : containsMatcher(operator, value, f => f.pluginOutput),
-    family: (_operator, value) => {
+    pluginName: (operator, value, ctx) =>
+        operator === 'pcre' || operator === '!=' ? textMatcher(operator, value, f => f.plugin.name, ctx) : containsMatcher(operator, value, f => f.plugin.name),
+    pluginText: (operator, value, ctx) =>
+        operator === 'pcre' ? textMatcher(operator, value, f => f.pluginOutput, ctx) : containsMatcher(operator, value, f => f.pluginOutput),
+    family: (operator, value) => {
         const wanted = new Set(tokens(value));
 
-        return f => wanted.has(f.plugin.family.id) || wanted.has(f.plugin.family.name);
+        return negate(operator, f => wanted.has(f.plugin.family.id) || wanted.has(f.plugin.family.name));
     },
     severity: (operator, value) => numberMatcher(operator, value, f => f.severity),
-    exploitAvailable: (_operator, value) => {
+    exploitAvailable: (operator, value) => {
         const wanted = ['true', 'yes'].includes(String(value).toLowerCase());
 
-        return f => (f.plugin.exploitAvailable === 'true') === wanted;
+        return negate(operator, f => (f.plugin.exploitAvailable === 'true') === wanted);
     },
     ip: ipMatcher,
-    dnsName: (operator, value) => nameMatcher(operator, value, f => f.host.dnsName),
-    netbiosName: (operator, value) => nameMatcher(operator, value, f => f.host.netbiosName),
+    dnsName: (operator, value, ctx) => nameMatcher(operator, value, f => f.host.dnsName, ctx),
+    netbiosName: (operator, value, ctx) => nameMatcher(operator, value, f => f.host.netbiosName, ctx),
     operatingSystem: (operator, value) => containsMatcher(operator, value, f => f.host.operatingSystem),
-    hostUUID: (operator, value) => textMatcher(operator, value, f => f.host.hostUUID),
-    uuid: (operator, value) => textMatcher(operator, value, f => f.host.uuid),
+    hostUUID: (operator, value, ctx) => textMatcher(operator, value, f => f.host.hostUUID, ctx),
+    uuid: (operator, value, ctx) => textMatcher(operator, value, f => f.host.uuid, ctx),
     port: (operator, value) => numberMatcher(operator, value, f => f.port),
-    protocol: (_operator, value) => protocolMatcher(value),
-    stigSeverity: (operator, value) => textMatcher(operator, value, f => f.plugin.stigSeverity),
-    pluginType: (_operator, value) => pluginTypeMatcher(value),
-    lastSeen: (_operator, value, nowSeconds) => dateMatcher(value, f => f.lastSeen, nowSeconds),
-    firstSeen: (_operator, value, nowSeconds) => dateMatcher(value, f => f.firstSeen, nowSeconds),
+    protocol: (operator, value) => negate(operator, protocolMatcher(value)),
+    stigSeverity: (operator, value, ctx) => textMatcher(operator, value, f => f.plugin.stigSeverity, ctx),
+    pluginType: (operator, value) => negate(operator, pluginTypeMatcher(value)),
+    lastSeen: (_operator, value, ctx) => dateMatcher(value, f => f.lastSeen, ctx.nowSeconds),
+    firstSeen: (_operator, value, ctx) => dateMatcher(value, f => f.firstSeen, ctx.nowSeconds),
     mitigatedStatus: (_operator, value) => (String(value) === 'previously' ? () => false : () => true),
 };
 
-function buildPredicate(filter, nowSeconds) {
+function buildPredicate(filter, ctx) {
     const { filterName, operator = '=', value } = filter;
 
     if (Object.hasOwn(PLUGIN_DATE_FIELDS, filterName)) {
-        return dateMatcher(value, f => f.plugin[PLUGIN_DATE_FIELDS[filterName]], nowSeconds);
+        return dateMatcher(value, f => f.plugin[PLUGIN_DATE_FIELDS[filterName]], ctx.nowSeconds);
     }
     if (Object.hasOwn(PLUGIN_RANGE_FIELDS, filterName)) {
         return rangeMatcher(value, f => f.plugin[PLUGIN_RANGE_FIELDS[filterName]]);
@@ -373,19 +449,21 @@ function buildPredicate(filter, nowSeconds) {
         return xrefMatcher(operator, value, XREF_FIELDS[filterName]);
     }
 
-    return Object.hasOwn(FILTER_BUILDERS, filterName) ? FILTER_BUILDERS[filterName](operator, value, nowSeconds) : null;
+    return Object.hasOwn(FILTER_BUILDERS, filterName) ? FILTER_BUILDERS[filterName](operator, value, ctx) : null;
 }
 
 /**
  * Compiles Tenable-style analysis filters into a single predicate over
- * normalized findings. Unsupported filters are skipped and reported.
+ * normalized findings. Unsupported filters are skipped and reported. The
+ * returned warnings array can still grow while the predicate runs (pcre budget).
  */
 function compileFilters(filters = [], { nowSeconds = Math.floor(Date.now() / 1000) } = {}) {
     const predicates = [];
     const warnings = [];
+    const ctx = { nowSeconds, warnings, pcre: pcreBudget(warnings) };
     let scanIds = [];
 
-    for (const filter of filters) {
+    for (const filter of Array.isArray(filters) ? filters : []) {
         if (!filter?.filterName) continue;
 
         if (filter.filterName === 'repository') {
@@ -398,7 +476,7 @@ function compileFilters(filters = [], { nowSeconds = Math.floor(Date.now() / 100
             continue;
         }
 
-        const predicate = buildPredicate(filter, nowSeconds);
+        const predicate = buildPredicate(filter, ctx);
 
         if (predicate) predicates.push(predicate);
         else warnings.push(`The ${filter.filterName} filter value was not understood and was ignored.`);

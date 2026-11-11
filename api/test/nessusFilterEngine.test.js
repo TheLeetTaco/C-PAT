@@ -120,6 +120,39 @@ test('pcre patterns that could backtrack catastrophically match nothing', () => 
     assert.equal(ids([filter('pluginName', 'TLS.*Detection', 'pcre')]).length, 2);
 });
 
+test('pcre guard refuses chained quantifiers, quantified groups and backreferences with a warning', () => {
+    for (const pattern of ['.*.*.*.*z', 'a+b*', '\\w{2,}.+', '(ab){3}', '(a)\\1']) {
+        const compiled = compileFilters([filter('pluginText', pattern, 'pcre')], { nowSeconds: NOW });
+
+        assert.equal(snap.findings.filter(compiled.predicate).length, 0, pattern);
+        assert.match(compiled.warnings[0], /was refused/, pattern);
+    }
+
+    assert.equal(ids([filter('pluginName', '[*+]?TLS\\+? .*Detection', 'pcre')]).length, 2, 'quantifiers inside classes and escapes do not count');
+});
+
+test('family, protocol, exploitAvailable and pluginType honor the != operator', () => {
+    const total = snap.findings.length;
+
+    assert.equal(ids([filter('family', [{ id: 'Settings' }], '!=')]).length, total - 2);
+    assert.equal(ids([filter('protocol', '6', '!=')]).length, 0);
+    assert.equal(ids([filter('exploitAvailable', 'true', '!=')]).length, total - 1);
+    assert.equal(ids([filter('pluginType', 'compliance', '!=')]).length, total - 1);
+});
+
+test('pluginID supports >= and <= ranges', () => {
+    const all = snap.findings.map(f => Number(f.pluginID));
+
+    assert.equal(ids([filter('pluginID', '100000', '>=')]).length, all.filter(id => id >= 100000).length);
+    assert.equal(ids([filter('pluginID', '100000', '<=')]).length, all.filter(id => id <= 100000).length);
+    assert.ok(ids([filter('pluginID', '100000', '>=')]).length > 1);
+});
+
+test('null or missing filters compile to a match-all predicate', () => {
+    assert.equal(snap.findings.filter(compileFilters(null).predicate).length, snap.findings.length);
+    assert.equal(snap.findings.filter(compileFilters(undefined).predicate).length, snap.findings.length);
+});
+
 test('unsupported and unknown filters are skipped with warnings', () => {
     const compiled = compileFilters([filter('asset', [{ id: '1' }]), filter('mysteryFilter', 'x'), filter('mitigatedStatus', 'never')], { nowSeconds: NOW });
 

@@ -35,8 +35,10 @@ module.exports.purchaseTheme = async function purchaseTheme(userId, themeId) {
         throw new SmError.ClientError('themeId is required');
     }
 
-    return await withConnection(async connection => {
-        const userQuery = `SELECT points FROM ${config.database.schema}.user WHERE userId = ?`;
+    // One transaction with the user row locked: concurrent purchases by the same user run one at a
+    // time, and a failed insert no longer leaves the points already deducted.
+    return await dbUtils.withTransaction(async connection => {
+        const userQuery = `SELECT points FROM ${config.database.schema}.user WHERE userId = ? FOR UPDATE`;
         const [userRows] = await connection.query(userQuery, [userId]);
         if (userRows.length === 0) {
             throw new SmError.NotFoundError('User not found');
@@ -50,12 +52,21 @@ module.exports.purchaseTheme = async function purchaseTheme(userId, themeId) {
         }
         const themeCost = themeRows[0].cost;
 
+        const ownedQuery = `SELECT 1 FROM ${config.database.schema}.marketplace WHERE themeId = ? AND userId = ? LIMIT 1`;
+        const [ownedRows] = await connection.query(ownedQuery, [themeId, userId]);
+        if (ownedRows.length > 0) {
+            throw new SmError.ClientError('Theme already purchased');
+        }
+
         if (userPoints < themeCost) {
             throw new SmError.ClientError('Not enough points');
         }
 
-        const deductPointsQuery = `UPDATE ${config.database.schema}.user SET points = points - ? WHERE userId = ?`;
-        await connection.query(deductPointsQuery, [themeCost, userId]);
+        const deductPointsQuery = `UPDATE ${config.database.schema}.user SET points = points - ? WHERE userId = ? AND points >= ?`;
+        const [deducted] = await connection.query(deductPointsQuery, [themeCost, userId, themeCost]);
+        if (deducted.affectedRows === 0) {
+            throw new SmError.ClientError('Not enough points');
+        }
 
         const purchaseQuery = `INSERT INTO ${config.database.schema}.marketplace (themeId, userId) VALUES (?, ?)`;
         await connection.query(purchaseQuery, [themeId, userId]);

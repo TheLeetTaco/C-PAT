@@ -19,7 +19,7 @@ const { NessusCache } = require('../utils/nessus/nessusCache');
 const { parseNessusXml } = require('../utils/nessus/nessusXml');
 const normalizer = require('../utils/nessus/nessusNormalizer');
 const { compileFilters } = require('../utils/nessus/nessusFilterEngine');
-const { applyQuery } = require('../utils/nessus/nessusQuery');
+const { applyQuery, sortValue } = require('../utils/nessus/nessusQuery');
 const sightings = require('./nessusSightingService');
 
 const SCAN_INFO_TTL_MS = 60 * 1000;
@@ -199,10 +199,12 @@ async function analyze(body, toolOverride) {
 
     warnings.push(...resolved.warnings, ...staleScanWarnings(snapshots));
 
-    if (rowFor && !(body.sortField || query.sortColumn)) {
+    if (rowFor) {
+        // Sort keys are read from a throwaway row per finding; full rows are only kept for the requested page.
         const page = applyQuery(
             snapshots.flatMap(s => findingsFor(s, predicate).map(f => [f, s])),
-            body
+            body,
+            { sortValueOf: ([f, s], field) => sortValue(rowFor(f, s), field) }
         );
 
         return envelope({ ...page, results: page.results.map(([f, s]) => rowFor(f, s)) }, warnings);

@@ -1856,6 +1856,27 @@ describe('PoamDetailsComponent', () => {
       );
     });
 
+    it('should keep the original closedDate when saving a POAM that was already Closed', async () => {
+      (component as any).loadedStatus.set('Closed');
+      component.poam.update((p: any) => ({ ...p, status: 'Closed' }));
+      component.dates.update((d: any) => ({ ...d, closedDate: new Date(2024, 0, 10) }));
+      mockPoamService.updatePoam.mockReturnValue(of(component.poam()));
+      await component.savePoam();
+
+      expect(mockPoamService.updatePoam).toHaveBeenCalledWith(expect.objectContaining({ closedDate: '2024-01-10' }));
+    });
+
+    it('should ignore a second save while the first is still in flight', async () => {
+      mockPoamService.updatePoam.mockReturnValue(of(component.poam()));
+
+      const first = component.savePoam();
+      const second = component.savePoam();
+
+      expect(await second).toBe(false);
+      await first;
+      expect(mockPoamService.updatePoam).toHaveBeenCalledTimes(1);
+    });
+
     it('should default requiredResources to empty string when falsy', async () => {
       component.poam.update((p: any) => ({ ...p, requiredResources: null }));
       mockPoamService.updatePoam.mockReturnValue(of(component.poam()));

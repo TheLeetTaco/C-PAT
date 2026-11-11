@@ -34,6 +34,24 @@ interface UserCollectionPermission {
   email?: string;
 }
 
+/**
+ * Normalizes a calendar date to 'yyyy-MM-dd' without a time zone shift.
+ * new Date('2025-03-15') is UTC midnight, which format() then renders as
+ * 03-14 anywhere west of UTC, so date strings keep their own date part.
+ */
+export function toCalendarDate(value: string | Date | null | undefined): string | null {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : format(value, 'yyyy-MM-dd');
+
+  const datePart = /^\d{4}-\d{2}-\d{2}/.exec(value)?.[0];
+
+  if (datePart) return datePart;
+
+  const parsed = new Date(value);
+
+  return Number.isNaN(parsed.getTime()) ? null : format(parsed, 'yyyy-MM-dd');
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -160,7 +178,7 @@ export class PoamCreationService {
         predisposingConditions: collectionInfo.collectionPredisposingConditions || '',
         iavmNumber: stateData.iavNumber || '',
         taskOrderNumber: stateData.taskOrderNumber || '',
-        iavComplyByDate: stateData.iavComplyByDate ? format(new Date(stateData.iavComplyByDate), 'yyyy-MM-dd') : null,
+        iavComplyByDate: toCalendarDate(stateData.iavComplyByDate),
         submittedDate: null,
         vulnerabilityId: pluginData.id || '',
         vulnerabilityTitle: pluginData.name || '',

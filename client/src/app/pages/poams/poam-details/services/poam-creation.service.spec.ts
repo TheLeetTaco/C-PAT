@@ -13,7 +13,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { of, throwError } from 'rxjs';
 import { MessageService } from 'primeng/api';
 import { createMockMessageService } from '../../../../../testing/mocks/service-mocks';
-import { PoamCreationService } from './poam-creation.service';
+import { PoamCreationService, toCalendarDate } from './poam-creation.service';
 import { IntegrationService } from '../../../integrations/integration.service';
 import { SharedService } from '../../../../common/services/shared.service';
 import { AppConfigurationService } from '../../../admin/app-configuration/app-configuration.service';
@@ -823,5 +823,21 @@ describe('PoamCreationService', () => {
       expect(result.collectionApprovers).toEqual([]);
       expect(result.poamApprovers).toEqual([]);
     });
+  });
+});
+
+describe('toCalendarDate', () => {
+  it('keeps the calendar date of a yyyy-MM-dd string in every time zone', () => {
+    // new Date('2025-03-15') is UTC midnight and formatted as 2025-03-14 west of UTC.
+    expect(toCalendarDate('2025-03-15')).toBe('2025-03-15');
+    expect(toCalendarDate('2025-06-15T12:00:00')).toBe('2025-06-15');
+  });
+
+  it('formats a Date in local time and rejects empty or invalid values', () => {
+    expect(toCalendarDate(new Date(2025, 2, 15, 23, 30))).toBe('2025-03-15');
+    expect(toCalendarDate(null)).toBeNull();
+    expect(toCalendarDate('')).toBeNull();
+    expect(toCalendarDate('not a date')).toBeNull();
+    expect(toCalendarDate(new Date('invalid'))).toBeNull();
   });
 });

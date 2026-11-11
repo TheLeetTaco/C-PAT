@@ -194,6 +194,8 @@ export class PoamDetailsComponent implements OnInit {
   private readonly invalidFields = computed(() => this.poamValidationService.getInvalidSubmissionFields(this.poam(), this.teamMitigations(), this.teamResources(), this.poamMilestones(), this.dates()));
   private readonly loadedRawSeverity = signal<string | null>(null);
   private readonly loadedStatus = signal<string | null>(null);
+  /** True while a save is in flight; Save and Submit are disabled so a double click cannot create the POAM twice. */
+  protected readonly saving = signal(false);
 
   vulnerabilitySources: string[] = ['Assured Compliance Assessment Solution (ACAS) Nessus Scanner', 'STIG', 'Other'];
 
@@ -813,6 +815,14 @@ export class PoamDetailsComponent implements OnInit {
   }
 
   savePoam(saveState: boolean = false): Promise<boolean> {
+    if (this.saving()) return Promise.resolve(false);
+
+    this.saving.set(true);
+
+    return this.persistPoam(saveState).finally(() => this.saving.set(false));
+  }
+
+  private persistPoam(saveState: boolean): Promise<boolean> {
     return new Promise((resolve) => {
       if (!this.validateData()) {
         resolve(false);
@@ -827,7 +837,8 @@ export class PoamDetailsComponent implements OnInit {
         scheduledCompletionDate: this.formatDate(dates.scheduledCompletionDate),
         submittedDate: this.formatDate(dates.submittedDate),
         iavComplyByDate: this.formatDate(dates.iavComplyByDate),
-        closedDate: poam.status === 'Closed' ? format(new Date(), 'yyyy-MM-dd') : this.formatDate(dates.closedDate),
+        // Stamp today only when the POAM becomes Closed; later saves keep the original closed date (MTTR depends on it).
+        closedDate: poam.status === 'Closed' && (this.loadedStatus() !== 'Closed' || !dates.closedDate) ? format(new Date(), 'yyyy-MM-dd') : this.formatDate(dates.closedDate),
         requiredResources: poam.requiredResources ? poam.requiredResources : '',
         isGlobalFinding: poam.isGlobalFinding ?? false
       }));

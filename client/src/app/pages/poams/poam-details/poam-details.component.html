@@ -902,12 +902,12 @@
 
         <button pButton class="ml-4 mt-4" (click)="cancelPoam()" variant="outlined" severity="secondary"><span pButtonLabel>Cancel</span></button>
 
-        <button pButton class="ml-4 mt-4" (click)="savePoam()" variant="outlined" [disabled]="accessLevel() < 2"><span pButtonLabel>Save</span></button>
+        <button pButton class="ml-4 mt-4" (click)="savePoam()" variant="outlined" [disabled]="accessLevel() < 2 || saving()"><span pButtonLabel>Save</span></button>
 
         @if (poam.status === 'Expired' || poam.status === 'Approved' || poam.status === 'Extension Requested') {
           <button pButton class="ml-4 mt-4" (click)="extendPoam()" variant="outlined" severity="warn"><span pButtonLabel>Extend</span></button>
         } @else {
-          <button pButton class="ml-4 mt-4" (click)="verifySubmitPoam()" variant="outlined" severity="success" [disabled]="accessLevel() < 2"><span pButtonLabel>Submit</span></button>
+          <button pButton class="ml-4 mt-4" (click)="verifySubmitPoam()" variant="outlined" severity="success" [disabled]="accessLevel() < 2 || saving()"><span pButtonLabel>Submit</span></button>
         }
       </ng-template>
     </p-card>
@@ -924,7 +924,7 @@
   <ng-template #footer let-dialog>
     <div style="display: flex; justify-content: space-between; width: 100%">
       <button pButton (click)="cancelSubmit()" [text]="true" [raised]="true" severity="danger"><span pButtonLabel>Cancel</span></button>
-      <button pButton (click)="confirmSubmit()" [text]="true" [raised]="true" [disabled]="accessLevel() < 2"><span pButtonLabel>Submit</span></button>
+      <button pButton (click)="confirmSubmit()" [text]="true" [raised]="true" [disabled]="accessLevel() < 2 || saving()"><span pButtonLabel>Submit</span></button>
     </div>
   </ng-template>
 </p-dialog>

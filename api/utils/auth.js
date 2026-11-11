@@ -102,9 +102,10 @@ async function handleUserDataRefresh(currentUserData, tokenPayload) {
     return refreshFields;
 }
 
-async function handlePointsUpdate(userId, lastAccess, hasPoints) {
+async function handlePointsUpdate(userId, lastAccess, points) {
     const now = new Date();
-    if (!config.client.features.marketplaceDisabled && hasPoints) {
+    // A balance of 0 is still a balance; only a missing one (no user row yet) skips the award.
+    if (!config.client.features.marketplaceDisabled && points !== null && points !== undefined) {
         try {
             if (differenceInMinutes(now, lastAccess) >= 720) {
                 await UserService.dailyPoints(userId);

@@ -334,14 +334,9 @@ export class PoamManageComponent implements OnInit, OnDestroy {
             const allFindings = processFindings(allData);
             const thirtyDaysFindings = processFindings(thirtyDaysData);
 
-            this.findingsData.set(allFindings);
             this.findingsData30Days.set(thirtyDaysFindings);
 
-            this.calculateFindingStats();
-            this.updateCategoryPieCharts();
-
-            const originalFindings = this.findingsData();
-
+            // calculateFindingStats also rebuilds the pie charts: one pass for the 30-day charts, then one for all findings.
             this.findingsData.set(thirtyDaysFindings);
             this.calculateFindingStats();
 
@@ -349,9 +344,8 @@ export class PoamManageComponent implements OnInit, OnDestroy {
             this.catIIPieChartData30Days.set(this.catIIPieChartData());
             this.catIIIPieChartData30Days.set(this.catIIIPieChartData());
 
-            this.findingsData.set(originalFindings);
+            this.findingsData.set(allFindings);
             this.calculateFindingStats();
-            this.updateCategoryPieCharts();
           },
           error: (error) => {
             this.messageService.add({
@@ -375,14 +369,23 @@ export class PoamManageComponent implements OnInit, OnDestroy {
       'CAT III': { total: 0, withPoam: 0, percentage: 0 }
     };
 
+    // Built once per call: scanning every POAM for every finding was findings x POAMs (up to 10,000 x thousands).
+    const coveredVulnerabilityIds = new Set<string>();
+
+    for (const poam of this.poams()) {
+      if (poam.status === 'Draft') continue;
+
+      coveredVulnerabilityIds.add(poam.vulnerabilityId);
+
+      for (const associated of poam.associatedVulnerabilities ?? []) coveredVulnerabilityIds.add(associated);
+    }
+
     for (const finding of this.findingsData()) {
       const category = SEVERITY_TO_CATEGORY[finding.severity] || 'CAT III';
 
       stats[category].total++;
 
-      const matchingPoams = this.poams().filter((poam) => poam.status !== 'Draft' && (poam.vulnerabilityId === finding.groupId || poam.associatedVulnerabilities?.includes(finding.groupId)));
-
-      if (matchingPoams.length > 0) {
+      if (coveredVulnerabilityIds.has(finding.groupId)) {
         stats[category].withPoam++;
       }
     }

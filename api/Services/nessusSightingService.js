@@ -95,14 +95,25 @@ async function recordSightings(snapshot) {
     });
 }
 
+/**
+ * The pool reads and writes DATETIME values as UTC (timezone 'Z'), so the
+ * conversion to Unix seconds happens here. UNIX_TIMESTAMP() would interpret
+ * the stored UTC wall time in the MySQL session time zone instead.
+ */
+function toUnixSeconds(value) {
+    const ms = value instanceof Date ? value.getTime() : Date.parse(`${String(value).replace(' ', 'T')}Z`);
+
+    return Number.isFinite(ms) ? String(Math.floor(ms / 1000)) : null;
+}
+
 async function loadFirstSeen(scanId) {
     return await withConnection(async connection => {
         const [rows] = await connection.query(
-            `SELECT hostKey, pluginID, port, protocol, UNIX_TIMESTAMP(firstSeen) AS firstSeen FROM ${config.database.schema}.nessus_sighting WHERE scanId = ?`,
+            `SELECT hostKey, pluginID, port, protocol, firstSeen FROM ${config.database.schema}.nessus_sighting WHERE scanId = ?`,
             [scanId]
         );
 
-        return new Map(rows.map(row => [`${row.hostKey}|${row.pluginID}|${row.port}|${row.protocol}`, String(row.firstSeen)]));
+        return new Map(rows.map(row => [`${row.hostKey}|${row.pluginID}|${row.port}|${row.protocol}`, toUnixSeconds(row.firstSeen)]));
     });
 }
 
@@ -125,4 +136,4 @@ async function applySightings(snapshot) {
     return snapshot;
 }
 
-module.exports = { recordSightings, loadFirstSeen, applySightings };
+module.exports = { recordSightings, loadFirstSeen, applySightings, toUnixSeconds };

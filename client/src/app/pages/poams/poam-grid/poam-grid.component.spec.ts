@@ -923,7 +923,35 @@ describe('PoamGridComponent', () => {
       expect(result[0].controlAPs).toBe('SI-2.9');
       expect(result[0].cci).toContain('002605');
       expect(mockIntegrationService.postTenableAnalysis).toHaveBeenCalledWith(expect.anything(), false);
-      expect(mockIntegrationService.getTenablePlugin).toHaveBeenCalledWith('12345', false);
+      expect(mockIntegrationService.getTenablePlugin).toHaveBeenCalledWith('12345');
+    });
+
+    it('should fetch each distinct plugin once and limit devices affected to the collection repository', async () => {
+      component.selectedCollection.set({ collectionId: 1, collectionType: 'Tenable', originCollectionId: 42 });
+      mockIntegrationService.postTenableAnalysis.mockReturnValue(of({ response: { results: [] } }));
+      mockIntegrationService.getTenablePlugin.mockReturnValue(of({ response: { patchPubDate: '' } }));
+
+      const poams = [1, 2, 3].map((poamId) => createMockPoam({ poamId, vulnerabilityId: '12345', vulnerabilitySource: tenableSource }));
+      const result = await component.processPoamsWithTenableFindings(poams);
+
+      expect(result).toHaveLength(3);
+      expect(mockIntegrationService.getTenablePlugin).toHaveBeenCalledTimes(1);
+
+      const filters = mockIntegrationService.postTenableAnalysis.mock.calls[0][0].query.filters;
+
+      expect(filters).toContainEqual(expect.objectContaining({ filterName: 'repository', value: [{ id: '42' }] }));
+    });
+
+    it('should report failed plugin lookups once and still export those POAMs', async () => {
+      mockIntegrationService.postTenableAnalysis.mockReturnValue(of({ response: { results: [] } }));
+      mockIntegrationService.getTenablePlugin.mockImplementation((id: string) => (id === '1' ? throwError(() => new Error('down')) : of({ response: {} })));
+
+      const poams = ['1', '1', '2'].map((vulnerabilityId, i) => createMockPoam({ poamId: i + 1, vulnerabilityId, vulnerabilitySource: tenableSource }));
+      const result = await component.processPoamsWithTenableFindings(poams);
+
+      expect(result).toHaveLength(3);
+      expect(mockMessageService.add).toHaveBeenCalledTimes(1);
+      expect(mockMessageService.add).toHaveBeenCalledWith(expect.objectContaining({ detail: expect.stringContaining('1 of 2') }));
     });
 
     it('should use CM-6.5 mapping when no patchPubDate', async () => {

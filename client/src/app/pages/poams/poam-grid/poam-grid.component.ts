@@ -27,7 +27,7 @@ import { SelectModule } from 'primeng/select';
 import { Table, TableModule } from 'primeng/table';
 import { TagModule } from 'primeng/tag';
 import { TooltipModule } from 'primeng/tooltip';
-import { Observable, Subscription, firstValueFrom, shareReplay } from 'rxjs';
+import { Observable, Subscription, catchError, firstValueFrom, from, map, mergeMap, of, shareReplay, toArray } from 'rxjs';
 import { PayloadService } from '../../../common/services/setPayload.service';
 import { SharedService } from '../../../common/services/shared.service';
 import { CsvExportService } from '../../../common/utils/csv-export.service';
@@ -39,6 +39,9 @@ import { IntegrationService } from '../../integrations/integration.service';
 import { PoamService } from '../poams.service';
 import { PoamExportStatusSelectionComponent } from '../../../common/utils/poam-export-status-selection.component';
 import { TourPrimeNg } from 'ngx-ui-tour-primeng';
+
+/** Plugin lookups run this many at a time during a Tenable or Nessus export. */
+const PLUGIN_FETCH_CONCURRENCY = 5;
 
 @Component({
   selector: 'cpat-poam-grid',
@@ -130,7 +133,7 @@ export class PoamGridComponent implements OnInit, AfterViewInit, OnDestroy {
       let associatedVulnerabilitiesTooltip = 'Associated Vulnerabilities:';
       let allAssociatedAssetsZero = true;
 
-      if (poam?.associatedVulnerabilities.length > 0) {
+      if (poam?.associatedVulnerabilities?.length > 0) {
         hasAssociatedVulnerabilities = true;
         poam.associatedVulnerabilities.forEach((vulnId: string) => {
           const associatedCount = assetCountMap.get(vulnId) ?? 0;
@@ -401,7 +404,8 @@ export class PoamGridComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   exportToCSV() {
-    const data = this.displayedData();
+    // filteredValue includes column filters (such as the default "not Closed"), which displayedData() does not.
+    const data = this.table()?.filteredValue ?? this.displayedData();
 
     if (!data || data.length === 0) {
       console.warn('No data to export');
@@ -508,7 +512,7 @@ export class PoamGridComponent implements OnInit, AfterViewInit, OnDestroy {
     poams.forEach((poam) => {
       expandedPoams.push(poam);
 
-      if (poam?.associatedVulnerabilities.length > 0) {
+      if (poam?.associatedVulnerabilities?.length > 0) {
         poam.associatedVulnerabilities.forEach((associatedVulnId: string) => {
           const duplicatePoam = {
             ...poam,
@@ -549,7 +553,7 @@ export class PoamGridComponent implements OnInit, AfterViewInit, OnDestroy {
       const excelData = await PoamExportService.convertToExcel(processedPoams, this.user(), this.selectedCollection());
 
       const excelURL = URL.createObjectURL(excelData);
-      const exportName = this.selectedCollection()?.collectionName.replace(' ', '_');
+      const exportName = this.selectedCollection()?.collectionName.replaceAll(' ', '_');
 
       const link = document.createElement('a');
 
@@ -628,7 +632,9 @@ export class PoamGridComponent implements OnInit, AfterViewInit, OnDestroy {
               type: 'vuln',
               isPredefined: true,
               value: vulnerabilityIds.join(',')
-            }
+            },
+            // Limit devices affected to this collection's repository (or Nessus scan), not every one.
+            ...(this.selectedCollection()?.originCollectionId ? [{ id: 'repository', filterName: 'repository', operator: '=', type: 'vuln', isPredefined: true, value: [{ id: String(this.selectedCollection().originCollectionId) }] }] : [])
           ],
           vulnTool: 'listvuln'
         },
@@ -647,7 +653,6 @@ export class PoamGridComponent implements OnInit, AfterViewInit, OnDestroy {
             }))
           );
 
-          let completedPoams = 0;
           const targetPoams = poams.filter((poam) => poam.vulnerabilitySource === 'Assured Compliance Assessment Solution (ACAS) Nessus Scanner');
           const otherPoams = poams.filter((poam) => poam.vulnerabilitySource !== 'Assured Compliance Assessment Solution (ACAS) Nessus Scanner');
 
@@ -657,48 +662,60 @@ export class PoamGridComponent implements OnInit, AfterViewInit, OnDestroy {
             return;
           }
 
-          targetPoams.forEach((poam) => {
-            this.integrationService.getTenablePlugin(poam.vulnerabilityId, false).subscribe({
-              next: (plugin: any) => {
-                let controlAPs: string;
-                let cci: string;
+          // One request per distinct plugin, a few at a time, instead of one uncached request per POAM all at once.
+          const pluginIds = [...new Set(targetPoams.map((poam) => poam.vulnerabilityId))];
+          let firstError: unknown = null;
 
-                if (plugin.response?.patchPubDate && plugin.response?.patchPubDate != '') {
-                  controlAPs = 'SI-2.9';
-                  cci = '002605\n\nControl mapping is unavailable for this vulnerability so it is being mapped to SI-2.9 CCI-002605 by default.';
-                } else {
-                  controlAPs = 'CM-6.5';
-                  cci = '000366\n\nControl mapping is unavailable for this vulnerability so it is being mapped to CM-6.5 CCI-000366 by default.';
-                }
+          from(pluginIds)
+            .pipe(
+              mergeMap(
+                (pluginId) =>
+                  this.integrationService.getTenablePlugin(pluginId).pipe(
+                    map((plugin: any) => [pluginId, plugin] as const),
+                    catchError((error) => {
+                      firstError ??= error;
 
-                processedPoams.push({
-                  ...poam,
-                  controlAPs,
-                  cci,
-                  devicesAffected: this.getTenableAffectedDevices(poam.vulnerabilityId).join(' ')
-                });
+                      return of([pluginId, null] as const);
+                    })
+                  ),
+                PLUGIN_FETCH_CONCURRENCY
+              ),
+              toArray()
+            )
+            .subscribe((entries) => {
+              const plugins = new Map(entries);
+              const failed = entries.filter(([, plugin]) => !plugin).length;
 
-                completedPoams++;
-
-                if (completedPoams === targetPoams.length) {
-                  resolve([...processedPoams, ...otherPoams]);
-                }
-              },
-              error: (error) => {
+              if (failed > 0) {
                 this.messageService.add({
                   severity: 'error',
                   summary: 'Error',
-                  detail: `Error processing Tenable POAM ${poam.poamId}: ${getErrorMessage(error)}`
+                  detail: `Plugin details could not be loaded for ${failed} of ${pluginIds.length} Tenable plugins; their POAMs are exported without control mappings: ${getErrorMessage(firstError)}`
                 });
-                processedPoams.push(poam);
-                completedPoams++;
-
-                if (completedPoams === targetPoams.length) {
-                  resolve([...processedPoams, ...otherPoams]);
-                }
               }
+
+              for (const poam of targetPoams) {
+                const plugin = plugins.get(poam.vulnerabilityId);
+
+                if (!plugin) {
+                  processedPoams.push(poam);
+                  continue;
+                }
+
+                const patched = !!plugin.response?.patchPubDate;
+
+                processedPoams.push({
+                  ...poam,
+                  controlAPs: patched ? 'SI-2.9' : 'CM-6.5',
+                  cci: patched
+                    ? '002605\n\nControl mapping is unavailable for this vulnerability so it is being mapped to SI-2.9 CCI-002605 by default.'
+                    : '000366\n\nControl mapping is unavailable for this vulnerability so it is being mapped to CM-6.5 CCI-000366 by default.',
+                  devicesAffected: this.getTenableAffectedDevices(poam.vulnerabilityId).join(' ')
+                });
+              }
+
+              resolve([...processedPoams, ...otherPoams]);
             });
-          });
         },
         error: (error) => {
           this.messageService.add({

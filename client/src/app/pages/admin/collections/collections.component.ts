@@ -264,14 +264,16 @@ export class CollectionsComponent implements OnInit {
     }
 
     if (isTenableLike(exportCollection.collectionType)) {
-      return this.processPoamsWithTenableData(poams, integrationSourceFor(exportCollection.collectionType));
+      return this.processPoamsWithTenableData(poams, integrationSourceFor(exportCollection.collectionType), exportCollection.originCollectionId);
     }
 
     return this.processPoamsWithCpatData(poams, exportCollection.collectionId);
   }
 
-  private processPoamsWithTenableData(poams: any[], source: IntegrationSource): Observable<any[]> {
+  private processPoamsWithTenableData(poams: any[], source: IntegrationSource, originCollectionId: number | string | null): Observable<any[]> {
     const vulnerabilityIds = [...new Set(poams.map((poam) => poam.vulnerabilityId))];
+    // Without the repository, devices affected came from every Tenable repository (or every Nessus scan).
+    const repositoryFilter = originCollectionId ? [{ id: 'repository', filterName: 'repository', operator: '=', type: 'vuln', isPredefined: true, value: [{ id: String(originCollectionId) }] }] : [];
     const analysisParams = {
       query: {
         description: '',
@@ -293,7 +295,8 @@ export class CollectionsComponent implements OnInit {
             type: 'vuln',
             isPredefined: true,
             value: vulnerabilityIds.join(',')
-          }
+          },
+          ...repositoryFilter
         ],
         vulnTool: 'listvuln'
       },
@@ -415,7 +418,7 @@ export class CollectionsComponent implements OnInit {
   }
   private downloadExcel(excelData: Blob, collectionName: string): void {
     const excelURL = URL.createObjectURL(excelData);
-    const exportName = collectionName.replace(' ', '_');
+    const exportName = collectionName.replaceAll(' ', '_');
     const link = document.createElement('a');
 
     link.id = 'download-excel';

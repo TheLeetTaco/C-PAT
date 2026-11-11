@@ -522,9 +522,21 @@ async function updateAssetListForCollection(assetData, collectionId, duplicatesR
     });
 }
 
+/**
+ * Flags the matched delta-list rows in one statement. `key` uses a
+ * case-insensitive collation, so IN matches the lower-cased names and can use
+ * the (key, collectionId) primary key, unlike LOWER(`key`) = ? per row.
+ */
+async function markEMassAssets(connection, collectionId, names) {
+    if (names.length === 0) return;
+
+    await connection.query(`UPDATE ${config.database.schema}.assetdeltalist SET eMASS = TRUE WHERE collectionId = ? AND \`key\` IN (?)`, [collectionId, names]);
+}
+
 async function updateEMassAssetsForCollection(assetNames, collectionId, emassDate) {
     return await withConnection(async connection => {
         await connection.beginTransaction();
+        let matchingAssets = [];
 
         try {
             await connection.query(`UPDATE ${config.database.schema}.assetdeltalist SET eMASS = FALSE WHERE collectionId = ?`, [collectionId]);
@@ -535,16 +547,9 @@ async function updateEMassAssetsForCollection(assetNames, collectionId, emassDat
                 ]);
                 const existingLowercaseKeys = new Set(allAssets.map(row => row.key.toLowerCase()));
 
-                const matchingAssets = assetNames.filter(name => existingLowercaseKeys.has(name));
+                matchingAssets = assetNames.filter(name => existingLowercaseKeys.has(name));
 
-                if (matchingAssets.length > 0) {
-                    for (const lowercaseName of matchingAssets) {
-                        await connection.query(
-                            `UPDATE ${config.database.schema}.assetdeltalist SET eMASS = TRUE WHERE LOWER(\`key\`) = ? AND collectionId = ?`,
-                            [lowercaseName, collectionId]
-                        );
-                    }
-                }
+                await markEMassAssets(connection, collectionId, matchingAssets);
             }
 
             await connection.query(`INSERT INTO ${config.database.schema}.config (\`key\`, \`value\`) VALUES (?, ?) ON DUPLICATE KEY UPDATE \`value\` = ?`, [
@@ -556,7 +561,7 @@ async function updateEMassAssetsForCollection(assetNames, collectionId, emassDat
             await connection.commit();
             return {
                 message: `eMASS hardware list processed successfully for collection ${collectionId}`,
-                matchingAssetsFound: assetNames.length,
+                matchingAssetsFound: matchingAssets.length,
                 emassDate: emassDate,
             };
         } catch (error) {
@@ -628,6 +633,7 @@ async function processEMassHardwareList(workbook, collectionId) {
     try {
         return await withConnection(async connection => {
             await connection.beginTransaction();
+            let matchingAssets = [];
 
             try {
                 await connection.query(`UPDATE ${config.database.schema}.assetdeltalist SET eMASS = FALSE WHERE collectionId = ?`, [collectionId]);
@@ -638,16 +644,9 @@ async function processEMassHardwareList(workbook, collectionId) {
                     ]);
                     const existingLowercaseKeys = new Set(allAssets.map(row => row.key.toLowerCase()));
 
-                    const matchingAssets = assetNames.filter(name => existingLowercaseKeys.has(name));
+                    matchingAssets = assetNames.filter(name => existingLowercaseKeys.has(name));
 
-                    if (matchingAssets.length > 0) {
-                        for (const lowercaseName of matchingAssets) {
-                            await connection.query(
-                                `UPDATE ${config.database.schema}.assetdeltalist SET eMASS = TRUE WHERE LOWER(\`key\`) = ? AND collectionId = ?`,
-                                [lowercaseName, collectionId]
-                            );
-                        }
-                    }
+                    await markEMassAssets(connection, collectionId, matchingAssets);
                 }
 
                 await connection.query(
@@ -658,7 +657,7 @@ async function processEMassHardwareList(workbook, collectionId) {
                 await connection.commit();
                 return {
                     message: 'eMASS hardware list processed successfully',
-                    matchingAssetsFound: assetNames.length,
+                    matchingAssetsFound: matchingAssets.length,
                     emassDate: emassDate,
                 };
             } catch (error) {

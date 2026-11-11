@@ -380,7 +380,7 @@ function toSumIdRows(findings) {
             pluginID: plugin.id,
             name: plugin.name,
             family: plugin.family,
-            severity: severityObject(Math.max(...group.map(f => f.severity))),
+            severity: severityObject(group.reduce((max, f) => Math.max(max, f.severity), 0)),
             vprScore: plugin.vprScore,
             cvssV3BaseScore: plugin.cvssV3BaseScore,
             exploitAvailable: yesNo(plugin.exploitAvailable),

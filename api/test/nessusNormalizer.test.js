@@ -137,6 +137,15 @@ test('sumid groups findings by plugin with totals and host counts', () => {
     assert.equal(tls.acrScore, null);
 });
 
+test('sumid handles plugins present on more hosts than the argument-spread limit', () => {
+    const [finding] = snapshot().findings;
+    const group = Array.from({ length: 300000 }, (_, i) => ({ ...finding, severity: i === 7 ? 4 : 1, host: { ...finding.host, hostKey: `h${i}` } }));
+    const [row] = normalizer.toSumIdRows(group);
+
+    assert.equal(row.severity.id, '4');
+    assert.equal(row.total, '300000');
+});
+
 test('sumip scores hosts with Tenable severity weights', () => {
     const snap = snapshot();
     const rows = normalizer.toSumIpRows(snap.findings, snap);

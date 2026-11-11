@@ -148,6 +148,22 @@ test('pluginID supports >= and <= ranges', () => {
     assert.ok(ids([filter('pluginID', '100000', '>=')]).length > 1);
 });
 
+test('host and plugin filters are evaluated once per shared host or plugin object', () => {
+    let reads = 0;
+    const host = {
+        get dnsName() {
+            reads += 1;
+
+            return 'web01.example.mil';
+        },
+    };
+    const findings = Array.from({ length: 50 }, () => ({ host, plugin: snap.findings[0].plugin }));
+    const { predicate } = compileFilters([filter('dnsName', 'web01', '~')], { nowSeconds: NOW });
+
+    assert.equal(findings.filter(predicate).length, 50);
+    assert.equal(reads, 1);
+});
+
 test('null or missing filters compile to a match-all predicate', () => {
     assert.equal(snap.findings.filter(compileFilters(null).predicate).length, snap.findings.length);
     assert.equal(snap.findings.filter(compileFilters(undefined).predicate).length, snap.findings.length);

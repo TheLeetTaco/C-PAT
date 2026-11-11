@@ -324,14 +324,15 @@ function xrefMatcher(operator, value, types) {
     const patterns = tokens(value).map(token => {
         const [type, pattern] = token.includes('|') ? token.split('|') : [null, token];
 
-        return { type: type ? type.toUpperCase() : null, re: wildcardToRegex(pattern.toUpperCase()) };
+        // Case-insensitive, so xref values need no per-test upper-casing.
+        return { type: type ? type.toUpperCase() : null, re: wildcardToRegex(pattern) };
     });
 
     return negate(operator, f =>
         f.plugin.xrefs.some(ref => {
             if (types && !types.includes(ref.type)) return false;
 
-            return patterns.some(p => (!p.type || p.type === ref.type) && p.re?.test(ref.value.toUpperCase()));
+            return patterns.some(p => (!p.type || p.type === ref.type) && p.re?.test(ref.value));
         })
     );
 }
@@ -433,9 +434,33 @@ const FILTER_BUILDERS = {
     mitigatedStatus: (_operator, value) => (String(value) === 'previously' ? () => false : () => true),
 };
 
-function buildPredicate(filter, ctx) {
-    const { filterName, operator = '=', value } = filter;
+/** Filters whose result depends only on the finding's host. */
+const HOST_FILTERS = new Set(['ip', 'dnsName', 'netbiosName', 'operatingSystem', 'hostUUID', 'uuid']);
+/** Filters whose result depends only on the finding's plugin. */
+const PLUGIN_FILTERS = new Set(['pluginName', 'family', 'exploitAvailable', 'stigSeverity', 'pluginType']);
 
+/**
+ * Snapshots share one host object per host and one plugin object per plugin
+ * across findings, so a filter that reads only one of them is evaluated once
+ * per host or plugin instead of once per finding.
+ */
+function memoizeOn(select, predicate) {
+    const results = new WeakMap();
+
+    return f => {
+        const key = select(f);
+        let result = results.get(key);
+
+        if (result === undefined) {
+            result = predicate(f);
+            results.set(key, result);
+        }
+
+        return result;
+    };
+}
+
+function buildUnmemoized(filterName, operator, value, ctx) {
     if (Object.hasOwn(PLUGIN_DATE_FIELDS, filterName)) {
         return dateMatcher(value, f => f.plugin[PLUGIN_DATE_FIELDS[filterName]], ctx.nowSeconds);
     }
@@ -450,6 +475,27 @@ function buildPredicate(filter, ctx) {
     }
 
     return Object.hasOwn(FILTER_BUILDERS, filterName) ? FILTER_BUILDERS[filterName](operator, value, ctx) : null;
+}
+
+function isPluginLevel(filterName) {
+    return (
+        PLUGIN_FILTERS.has(filterName) ||
+        Object.hasOwn(PLUGIN_DATE_FIELDS, filterName) ||
+        Object.hasOwn(PLUGIN_RANGE_FIELDS, filterName) ||
+        Object.hasOwn(PLUGIN_TEXT_FIELDS, filterName) ||
+        Object.hasOwn(XREF_FIELDS, filterName)
+    );
+}
+
+function buildPredicate(filter, ctx) {
+    const { filterName, operator = '=', value } = filter;
+    const predicate = buildUnmemoized(filterName, operator, value, ctx);
+
+    if (!predicate) return null;
+    if (HOST_FILTERS.has(filterName)) return memoizeOn(f => f.host, predicate);
+    if (isPluginLevel(filterName)) return memoizeOn(f => f.plugin, predicate);
+
+    return predicate;
 }
 
 /**

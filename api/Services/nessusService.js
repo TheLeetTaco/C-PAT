@@ -307,17 +307,15 @@ function pluginFromCache(pluginId) {
     return null;
 }
 
+/**
+ * Cached snapshots hold the same normalized plugin GET /plugins/plugin/{id}
+ * would return (both go through toPlugin), so Nessus is only asked for
+ * plugins no loaded scan contains. The copy keeps the shared object intact.
+ */
 module.exports.getPlugin = async function getPlugin(req) {
     const pluginId = req.params.pluginId;
-    let plugin;
-
-    try {
-        plugin = normalizer.pluginFromAttributes(await client.getPlugin(pluginId));
-    } catch (err) {
-        plugin = pluginFromCache(pluginId);
-
-        if (!plugin) throw err;
-    }
+    const cached = pluginFromCache(pluginId);
+    const plugin = cached ? { ...cached, family: { ...cached.family } } : normalizer.pluginFromAttributes(await client.getPlugin(pluginId));
 
     const families = await getFamilies().catch(() => []);
     const family = families.find(f => f.name === plugin.family.name);

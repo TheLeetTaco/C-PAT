@@ -37,6 +37,11 @@ class NessusClient {
         this.tls = tls;
         this.active = 0;
         this.queue = [];
+        // Reused TLS connections spare a handshake per call, including each export status poll.
+        this.agents = {
+            'http:': new http.Agent({ keepAlive: true, maxSockets: MAX_CONCURRENT_REQUESTS }),
+            'https:': new https.Agent({ keepAlive: true, maxSockets: MAX_CONCURRENT_REQUESTS }),
+        };
     }
 
     get enabled() {
@@ -124,7 +129,7 @@ class NessusClient {
                 reject(new SmError.BadGatewayError(detail));
             };
 
-            const req = client.request(url, this.requestOptions(method, payload), res => {
+            const req = client.request(url, { ...this.requestOptions(method, payload), agent: this.agents[url.protocol] }, res => {
                 const chunks = [];
 
                 res.on('data', chunk => chunks.push(chunk));

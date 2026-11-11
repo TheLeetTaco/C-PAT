@@ -14,7 +14,7 @@ import { inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { OidcSecurityService, LoginResponse } from 'angular-auth-oidc-client';
 import { MessageService } from 'primeng/api';
-import { catchError, throwError, from, switchMap, mergeMap, firstValueFrom, defer } from 'rxjs';
+import { catchError, throwError, from, switchMap, mergeMap, firstValueFrom, defer, map } from 'rxjs';
 
 let refreshTokenPromise: Promise<[LoginResponse, LoginResponse]> | null = null;
 
@@ -71,30 +71,22 @@ export const authErrorInterceptor: HttpInterceptorFn = (req, next) => {
         const stigmanApiUrl = CPAT.Env.stigman.apiUrl;
         const configId = req.url.includes(stigmanApiUrl) ? 'stigman' : 'cpat';
 
-        return defer(() => from(performTokenRefresh())).pipe(
+        // Only a failed refresh means the session is gone. Errors from the retried request
+        // (400, 403, 409, 500...) belong to the caller and must not force a new login.
+        const refreshedToken$ = defer(() => from(performTokenRefresh())).pipe(
           mergeMap(([stigmanResult, cpatResult]) => {
-            const stigmanSuccess = stigmanResult?.isAuthenticated || false;
-            const cpatSuccess = cpatResult?.isAuthenticated || false;
-
-            if (!stigmanSuccess || !cpatSuccess) {
-              handleReauthentication();
-
+            if (!stigmanResult?.isAuthenticated || !cpatResult?.isAuthenticated) {
               return throwError(() => new Error('Token refresh failed'));
             }
 
-            return from(oidcSecurityService.getAccessToken(configId)).pipe(
-              switchMap((newToken) => {
-                if (!newToken) {
-                  throw new Error('No token available after refresh');
-                }
+            return from(oidcSecurityService.getAccessToken(configId));
+          }),
+          map((newToken) => {
+            if (!newToken) {
+              throw new Error('No token available after refresh');
+            }
 
-                const clonedRequest = req.clone({
-                  headers: req.headers.set('Authorization', `Bearer ${newToken}`)
-                });
-
-                return next(clonedRequest);
-              })
-            );
+            return newToken;
           }),
           catchError((refreshError) => {
             handleReauthentication();
@@ -102,6 +94,8 @@ export const authErrorInterceptor: HttpInterceptorFn = (req, next) => {
             return throwError(() => refreshError);
           })
         );
+
+        return refreshedToken$.pipe(switchMap((newToken) => next(req.clone({ headers: req.headers.set('Authorization', `Bearer ${newToken}`) }))));
       }
 
       return throwError(() => error);

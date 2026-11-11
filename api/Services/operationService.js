@@ -263,11 +263,14 @@ function breakOutPrivilegeUsage(userInfo) {
     };
 
     for (const user of userInfo) {
+        // lastAccess is a DATETIME (a Date in milliseconds); the windows above are Unix seconds.
+        const lastAccessSeconds = user.lastAccess ? Math.floor(new Date(user.lastAccess).getTime() / 1000) : 0;
+
         updateCounts(privilegeCounts.overall, user.privileges);
-        if (user.lastAccess >= ninetyDaysAgo) {
+        if (lastAccessSeconds >= ninetyDaysAgo) {
             updateCounts(privilegeCounts.activeInLast90Days, user.privileges);
         }
-        if (user.lastAccess >= thirtyDaysAgo) {
+        if (lastAccessSeconds >= thirtyDaysAgo) {
             updateCounts(privilegeCounts.activeInLast30Days, user.privileges);
         }
     }

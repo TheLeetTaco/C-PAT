@@ -19,6 +19,24 @@
   overflow: hidden;
 }
 
+// Pinned to the right end of the tab strip, which keeps clear of it.
+.refresh-now {
+  position: absolute;
+  top: 0.5rem;
+  right: 0;
+  z-index: 1;
+}
+
+:host ::ng-deep {
+  .stig-manager-card .p-card-content {
+    position: relative;
+  }
+
+  .stig-manager-card .p-tablist {
+    padding-right: 9rem;
+  }
+}
+
 :host ::ng-deep {
   .p-progressbar {
     height: 20px !important;

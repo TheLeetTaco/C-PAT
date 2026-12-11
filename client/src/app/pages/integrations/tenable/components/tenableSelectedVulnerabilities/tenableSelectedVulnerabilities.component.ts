@@ -134,16 +134,7 @@ export class TenableSelectedVulnerabilitiesComponent implements OnInit {
             this.tenableRepoId = selectedCollectionData.originCollectionId?.toString();
             this.initColumnsAndFilters();
             this.loadPoamAssociations();
-
-            if (this.currentPreset() === 'taskOrder') {
-              if (this.taskOrderSource() === 'iav') {
-                this.getIAVTaskOrderPluginIDs();
-              } else {
-                this.getTaskOrderVulnerabilityIds();
-              }
-            } else {
-              this.getIAVPluginIDs();
-            }
+            this.loadFindings();
 
             setTimeout(() => {
               const table = this.table();
@@ -171,6 +162,25 @@ export class TenableSelectedVulnerabilitiesComponent implements OnInit {
           this.handleMissingTenable();
         }
       });
+  }
+
+  /** Re-fetches POAM associations and the preset's findings, keeping the table's filters. */
+  refresh() {
+    if (!this.tenableRepoId) return;
+
+    this.isLoading.set(true);
+    this.loadPoamAssociations();
+    this.loadFindings();
+  }
+
+  private loadFindings() {
+    if (this.currentPreset() !== 'taskOrder') {
+      this.getIAVPluginIDs();
+    } else if (this.taskOrderSource() === 'iav') {
+      this.getIAVTaskOrderPluginIDs();
+    } else {
+      this.getTaskOrderVulnerabilityIds();
+    }
   }
 
   private handleMissingTenable(): void {

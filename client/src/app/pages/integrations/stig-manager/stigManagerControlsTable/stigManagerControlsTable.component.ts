@@ -195,6 +195,17 @@ export class STIGManagerControlsTableComponent implements OnInit, OnChanges {
     }
   }
 
+  /** Re-fetches the control summaries and, when a control is open, its findings. */
+  refresh() {
+    if (!this.stigmanCollectionId()) return;
+
+    this.loadControlsData();
+
+    if (this.viewMode === 'findings' && this.selectedControl) {
+      this.loadFindingsForControl(this.selectedControl);
+    }
+  }
+
   private loadControlsData() {
     this.loadingControls.set(true);
     this.rawFindings = [];

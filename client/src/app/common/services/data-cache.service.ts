@@ -62,6 +62,21 @@ export class DataCacheService {
     return `${url}::${this.canonicalize(body)}`;
   }
 
+  /** Drops cached and in-flight entries whose key starts with `prefix`, so the next request fetches fresh data. */
+  invalidate(prefix: string): void {
+    for (const key of [...this.entries.keys()]) {
+      if (key.startsWith(prefix)) {
+        this.remove(key);
+      }
+    }
+
+    for (const key of [...this.inFlight.keys()]) {
+      if (key.startsWith(prefix)) {
+        this.inFlight.delete(key);
+      }
+    }
+  }
+
   clear(): void {
     this.entries.clear();
     this.inFlight.clear();

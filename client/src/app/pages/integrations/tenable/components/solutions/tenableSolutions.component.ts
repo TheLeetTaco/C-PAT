@@ -92,6 +92,12 @@ export class TenableSolutionsComponent implements OnInit {
       });
   }
 
+  refresh() {
+    if (this.tenableRepoId) {
+      this.getSolutions();
+    }
+  }
+
   getSolutions() {
     const solutionParams = {
       query: {

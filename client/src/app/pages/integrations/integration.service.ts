@@ -10,7 +10,7 @@
 
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, of, throwError } from 'rxjs';
+import { Observable, defer, of, throwError } from 'rxjs';
 import { catchError, map, switchMap, tap } from 'rxjs/operators';
 import { MessageService } from 'primeng/api';
 import { DataCacheService } from '../../common/services/data-cache.service';
@@ -154,6 +154,32 @@ export class IntegrationService {
 
   getTenableRepositories(useCache: boolean = true, source?: IntegrationSource): Observable<any> {
     return this.scannerRequest(source, (base) => (useCache ? this.cachedGet(`${base}/repository`) : this.http.get(`${base}/repository`).pipe(catchError(this.handleError))));
+  }
+
+  /**
+   * Drops cached scanner results so the next requests fetch fresh data. For a Nessus collection this also
+   * clears the API's cached snapshot of its scan, so the latest completed run is exported again.
+   */
+  refreshScannerData(): Observable<void> {
+    return defer(() => {
+      this.cache.invalidate(IntegrationService.TENABLE_CACHE_PREFIX);
+
+      const collectionId = Number(this.sharedService.selectedCollectionSig());
+
+      return this.collectionsService.getCollectionBasicList().pipe(
+        map((collections) => collections.find((collection) => collection.collectionId === collectionId)),
+        switchMap((collection) => {
+          const scanId = Number(collection?.originCollectionId);
+
+          if (integrationSourceFor(collection?.collectionType) !== 'nessus' || !(scanId > 0)) {
+            return of(undefined);
+          }
+
+          return this.http.delete<void>(`${this.cpatApiBase}/nessus/cache/${scanId}`).pipe(catchError(this.handleError));
+        }),
+        map(() => undefined)
+      );
+    });
   }
 
   postTenableSolutions(solutionParams: any, source?: IntegrationSource): Observable<any> {

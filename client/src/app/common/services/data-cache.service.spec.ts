@@ -412,6 +412,48 @@ describe('DataCacheService', () => {
     });
   });
 
+  describe('invalidate', () => {
+    it('drops only the entries under the prefix', () => {
+      collect(service.observe('tenable:a', () => of('a')));
+      collect(service.observe('other:b', () => of('b')));
+
+      service.invalidate('tenable:');
+
+      expect(isCached('tenable:a')).toBe(false);
+      expect(isCached('other:b')).toBe(true);
+    });
+
+    it('starts a new request instead of joining one that was in flight', () => {
+      const gate = new Subject<string>();
+      const fetcher = vi.fn(() => gate.asObservable());
+
+      collect(service.observe('tenable:a', fetcher));
+      service.invalidate('tenable:');
+      collect(service.observe('tenable:a', fetcher));
+
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not let a request that was in flight repopulate the cache', () => {
+      const gate = new Subject<string>();
+
+      collect(service.observe('tenable:a', () => gate.asObservable()));
+      service.invalidate('tenable:');
+      gate.next('late');
+      gate.complete();
+
+      expect(isCached('tenable:a')).toBe(false);
+    });
+
+    it('releases the byte budget of the entries it drops', () => {
+      collect(service.observe('tenable:a', () => of('x'.repeat(100))));
+
+      service.invalidate('tenable:');
+
+      expect((service as unknown as { totalBytes: number }).totalBytes).toBe(0);
+    });
+  });
+
   describe('clear', () => {
     it('drops cached values and in-flight requests', () => {
       const gate = new Subject<string>();

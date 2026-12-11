@@ -1401,6 +1401,16 @@ export class TenableVulnerabilitiesComponent implements OnInit {
     );
   }
 
+  /** Re-fetches POAM associations and the current page with the active filters kept. */
+  refresh() {
+    if (!this.tenableRepoId) return;
+
+    this.isLoading.set(true);
+    this.loadPoamAssociations()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.loadVulnerabilitiesLazy({ first: this.table().first() ?? 0, rows: this.rows }));
+  }
+
   loadVulnerabilitiesLazy(event: TableLazyLoadEvent) {
     if (!this.tenableRepoId) return;
 

@@ -10,6 +10,9 @@
 
 <div class="tenable-container" [class]="{ 'sidebar-visible': sidebarVisible(), 'sidebar-hidden': !sidebarVisible() }">
   <p-card class="h-full">
+    <button pButton class="refresh-now" (click)="refreshNow()" [loading]="refreshing()" size="small" variant="text" severity="secondary" pTooltip="Clear cached results and fetch the latest scan data" tooltipPosition="left">
+      <i class="pi pi-sync" pButtonIcon></i><span pButtonLabel>Refresh now</span>
+    </button>
     <p-tabs #tabComponent [value]="activeTabIndex()" (valueChange)="onTabChange($event)" lazy>
       <p-tablist>
         <p-tab value="0">Vulnerabilities ({{ mainTotal() }})</p-tab>

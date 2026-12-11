@@ -13,6 +13,24 @@
   height: 100%;
 }
 
+// Pinned to the right end of the tab strip, which keeps clear of it.
+.refresh-now {
+  position: absolute;
+  top: 0.5rem;
+  right: 0;
+  z-index: 1;
+}
+
+:host ::ng-deep {
+  .p-card-content {
+    position: relative;
+  }
+
+  .p-tablist {
+    padding-right: 9rem;
+  }
+}
+
 ::ng-deep .tenable-container {
   height: calc(100vh - 11rem);
   position: relative;

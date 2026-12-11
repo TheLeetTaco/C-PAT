@@ -577,6 +577,46 @@ describe('TenableSelectedVulnerabilitiesComponent', () => {
     });
   });
 
+  describe('refresh', () => {
+    beforeEach(() => {
+      component.selectedCollection = 1;
+      component.tenableRepoId = '42';
+    });
+
+    it('reloads POAM associations and the IAV findings', () => {
+      const poams = vi.spyOn(component, 'loadPoamAssociations').mockImplementation(() => {});
+      const iav = vi.spyOn(component, 'getIAVPluginIDs').mockImplementation(() => {});
+
+      component.refresh();
+
+      expect(poams).toHaveBeenCalledTimes(1);
+      expect(iav).toHaveBeenCalledTimes(1);
+    });
+
+    it('reloads the task orders from the selected source', () => {
+      fixture.componentRef.setInput('currentPreset', 'taskOrder');
+      component.taskOrderSource.set('poam');
+      vi.spyOn(component, 'loadPoamAssociations').mockImplementation(() => {});
+
+      const poamOrders = vi.spyOn(component, 'getTaskOrderVulnerabilityIds').mockImplementation(() => {});
+      const iavOrders = vi.spyOn(component, 'getIAVTaskOrderPluginIDs').mockImplementation(() => {});
+
+      component.refresh();
+
+      expect(poamOrders).toHaveBeenCalledTimes(1);
+      expect(iavOrders).not.toHaveBeenCalled();
+    });
+
+    it('does nothing without a repository', () => {
+      const iav = vi.spyOn(component, 'getIAVPluginIDs');
+
+      component.tenableRepoId = '';
+      component.refresh();
+
+      expect(iav).not.toHaveBeenCalled();
+    });
+  });
+
   describe('onTaskOrderSourceChange', () => {
     beforeEach(() => {
       fixture.componentRef.setInput('currentPreset', 'taskOrder');

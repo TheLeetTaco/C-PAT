@@ -9,6 +9,20 @@
 -->
 
 <p-card class="stig-manager-card">
+  <button
+    pButton
+    class="refresh-now"
+    (click)="refreshNow()"
+    [loading]="!!stigmanCollection()?.collectionId && loadingTableInfo()"
+    [disabled]="!stigmanCollection()?.collectionId"
+    size="small"
+    variant="text"
+    severity="secondary"
+    pTooltip="Fetch the latest data from STIG Manager"
+    tooltipPosition="left"
+  >
+    <i class="pi pi-sync" pButtonIcon></i><span pButtonLabel>Refresh now</span>
+  </button>
   <p-tabs value="0" scrollable lazy>
     <p-tablist tourAnchor="stigmanager-tabset">
       <p-tab value="0">

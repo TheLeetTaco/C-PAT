@@ -438,6 +438,62 @@ describe('STIGManagerComponent', () => {
     });
   });
 
+  describe('refreshNow', () => {
+    let reviewsTab: { loadReviews: ReturnType<typeof vi.fn> };
+    let controlsTab: { refresh: ReturnType<typeof vi.fn> };
+
+    beforeEach(() => {
+      reviewsTab = { loadReviews: vi.fn() };
+      controlsTab = { refresh: vi.fn() };
+      (component as any).reviewsTab = () => reviewsTab;
+      (component as any).controlsTab = () => controlsTab;
+      component.stigmanCollection.set({ collectionId: 100, name: 'STIG Collection' });
+    });
+
+    it('reloads the benchmark summaries and the opened tabs', () => {
+      component.refreshNow();
+
+      expect(mockSharedService.getCollectionSTIGSummaryFromSTIGMAN).toHaveBeenCalledWith(100);
+      expect(mockSharedService.getFindingsFromSTIGMAN).not.toHaveBeenCalled();
+      expect(reviewsTab.loadReviews).toHaveBeenCalledTimes(1);
+      expect(controlsTab.refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it('reloads the findings of the selected benchmark in findings view', () => {
+      component.selectBenchmark({ benchmarkId: 'RHEL_8_STIG' });
+      mockSharedService.getFindingsByBenchmarkFromSTIGMAN.mockClear();
+
+      component.refreshNow();
+
+      expect(mockSharedService.getFindingsByBenchmarkFromSTIGMAN).toHaveBeenCalledWith(100, 'RHEL_8_STIG');
+      expect(component.viewMode).toBe('findings');
+    });
+
+    it('reloads all findings when no benchmark is selected', () => {
+      component.getAllFindings();
+      mockSharedService.getFindingsFromSTIGMAN.mockClear();
+
+      component.refreshNow();
+
+      expect(mockSharedService.getFindingsFromSTIGMAN).toHaveBeenCalledWith(100);
+    });
+
+    it('skips tabs that have not been opened', () => {
+      (component as any).reviewsTab = () => undefined;
+      (component as any).controlsTab = () => undefined;
+
+      expect(() => component.refreshNow()).not.toThrow();
+    });
+
+    it('does nothing without a STIG Manager collection', () => {
+      component.stigmanCollection.set(null);
+      component.refreshNow();
+
+      expect(mockSharedService.getCollectionSTIGSummaryFromSTIGMAN).not.toHaveBeenCalled();
+      expect(reviewsTab.loadReviews).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getAllFindings', () => {
     beforeEach(() => {
       component.stigmanCollection.set({ collectionId: 100, name: 'STIG Collection' });

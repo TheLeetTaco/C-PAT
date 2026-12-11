@@ -93,6 +93,8 @@ export class STIGManagerComponent implements OnInit {
 
   private readonly findingsTable = viewChild.required<Table>('stigFindingsTable');
   private readonly benchmarksTable = viewChild.required<Table>('stigBenchmarksTable');
+  private readonly reviewsTab = viewChild(STIGManagerReviewsTableComponent);
+  private readonly controlsTab = viewChild(STIGManagerControlsTableComponent);
   allColumns = [
     {
       field: 'poam',
@@ -309,6 +311,22 @@ export class STIGManagerComponent implements OnInit {
           });
         }
       });
+  }
+
+  /** Re-fetches the current view and every opened tab from STIG Manager, keeping filters and selections. */
+  refreshNow() {
+    const stigmanCollectionId = this.stigmanCollection()?.collectionId;
+
+    if (!stigmanCollectionId) return;
+
+    this.loadBenchmarkSummaries(stigmanCollectionId);
+
+    if (this.viewMode === 'findings') {
+      this.getSTIGMANFindings(stigmanCollectionId, this.selectedBenchmark?.benchmarkId);
+    }
+
+    this.reviewsTab()?.loadReviews();
+    this.controlsTab()?.refresh();
   }
 
   selectBenchmark(benchmark: any) {

@@ -1077,6 +1077,34 @@ describe('TenableVulnerabilitiesComponent', () => {
     });
   });
 
+  describe('refresh', () => {
+    let load: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      load = vi.spyOn(component, 'loadVulnerabilitiesLazy').mockImplementation(() => {});
+    });
+
+    it('reloads POAM associations, then the current page with the active filters', () => {
+      component.tenableRepoId = '42';
+      component.selectedCollection.set(7);
+      component.activeFilters = [{ id: 'severity', filterName: 'severity', operator: '=', type: 'vuln', isPredefined: true, value: '4' }] as any;
+      mockTable.first.set(100);
+
+      component.refresh();
+
+      expect(mockPoamService.getVulnerabilityIdsWithPoamByCollection).toHaveBeenCalledWith(7);
+      expect(load).toHaveBeenCalledWith({ first: 100, rows: component.rows });
+      expect(component.activeFilters).toHaveLength(1);
+    });
+
+    it('does nothing without a repository', () => {
+      component.tenableRepoId = '';
+      component.refresh();
+
+      expect(load).not.toHaveBeenCalled();
+    });
+  });
+
   describe('applyFilters', () => {
     beforeEach(() => {
       vi.spyOn(component, 'loadVulnerabilitiesLazy').mockImplementation(() => {});

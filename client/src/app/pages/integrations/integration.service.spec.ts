@@ -231,6 +231,55 @@ describe('IntegrationService', () => {
       expect(add).toHaveBeenCalledWith(expect.objectContaining({ severity: 'warn', detail: 'Scan 7 is stale' }));
     });
 
+    describe('refreshScannerData', () => {
+      it('drops cached results and clears the API snapshot for a Nessus collection', () => {
+        selectCollection(3, 'Nessus');
+        service.postTenableAnalysis({ query: { tool: 'sumid' } }).subscribe();
+        httpMock.expectOne(`${apiBase}/nessus/analysis`).flush({ response: { results: [] } });
+
+        let completed = false;
+
+        service.refreshScannerData().subscribe({ complete: () => (completed = true) });
+
+        const clear = httpMock.expectOne(`${apiBase}/nessus/cache/7`);
+
+        expect(clear.request.method).toBe('DELETE');
+        clear.flush(null, { status: 204, statusText: 'No Content' });
+        expect(completed).toBe(true);
+
+        service.postTenableAnalysis({ query: { tool: 'sumid' } }).subscribe();
+        httpMock.expectOne(`${apiBase}/nessus/analysis`).flush({ response: { results: [] } });
+      });
+
+      it('only drops cached results for a Tenable collection', () => {
+        selectCollection(4, 'Tenable');
+        service.getTenableRepositories().subscribe();
+        httpMock.expectOne(`${apiBase}/tenable/repository`).flush({});
+
+        let completed = false;
+
+        service.refreshScannerData().subscribe({ complete: () => (completed = true) });
+
+        expect(completed).toBe(true);
+        httpMock.expectNone(`${apiBase}/nessus/cache/7`);
+
+        service.getTenableRepositories().subscribe();
+        httpMock.expectOne(`${apiBase}/tenable/repository`).flush({});
+      });
+
+      it('errors when the API snapshot cannot be cleared', () => {
+        const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        let failed = false;
+
+        selectCollection(3, 'Nessus');
+        service.refreshScannerData().subscribe({ error: () => (failed = true) });
+        httpMock.expectOne(`${apiBase}/nessus/cache/7`).flush('Forbidden', { status: 403, statusText: 'Forbidden' });
+
+        expect(failed).toBe(true);
+        consoleSpy.mockRestore();
+      });
+    });
+
     it('encodes and parses repository references', () => {
       expect(integrationSourceFor('Nessus')).toBe('nessus');
       expect(integrationSourceFor('Tenable')).toBe('tenable');

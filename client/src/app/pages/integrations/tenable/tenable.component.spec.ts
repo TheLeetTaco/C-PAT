@@ -9,13 +9,18 @@
 */
 
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { describe, it, expect, beforeEach, beforeAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, beforeAll, afterEach, vi } from 'vitest';
+import { Subject, of, throwError } from 'rxjs';
+import { MessageService } from 'primeng/api';
 import { TenableComponent } from './tenable.component';
+import { IntegrationService } from '../integration.service';
 import { provideUiTour } from 'ngx-ui-tour-primeng';
 
 describe('TenableComponent', () => {
   let component: TenableComponent;
   let fixture: ComponentFixture<TenableComponent>;
+  let mockIntegrationService: { refreshScannerData: ReturnType<typeof vi.fn> };
+  let mockMessageService: { add: ReturnType<typeof vi.fn> };
 
   beforeAll(() => {
     (globalThis as any).CPAT = {
@@ -29,10 +34,12 @@ describe('TenableComponent', () => {
 
   beforeEach(async () => {
     sessionStorage.clear();
+    mockIntegrationService = { refreshScannerData: vi.fn(() => of(undefined)) };
+    mockMessageService = { add: vi.fn() };
 
     await TestBed.configureTestingModule({
       imports: [TenableComponent],
-      providers: [provideUiTour()]
+      providers: [provideUiTour(), { provide: IntegrationService, useValue: mockIntegrationService }, { provide: MessageService, useValue: mockMessageService }]
     })
       .overrideComponent(TenableComponent, {
         set: { imports: [], template: '<div></div>' }
@@ -175,6 +182,61 @@ describe('TenableComponent', () => {
       expect(component.loadedTabs.has('0')).toBe(true);
       expect(component.loadedTabs.has('1')).toBe(true);
       expect(component.loadedTabs.has('2')).toBe(true);
+    });
+  });
+
+  describe('refreshNow', () => {
+    const stubTabs = (vulnerabilityTabs: any[], selectedTabs: any[], solutionsTab: any) => {
+      (component as any).vulnerabilityTabs = () => vulnerabilityTabs;
+      (component as any).selectedVulnerabilityTabs = () => selectedTabs;
+      (component as any).solutionsTab = () => solutionsTab;
+    };
+
+    it('clears scanner data, then refreshes every opened tab', () => {
+      const tabs = [{ refresh: vi.fn() }, { refresh: vi.fn() }, { refresh: vi.fn() }];
+
+      stubTabs([tabs[0]], [tabs[1]], tabs[2]);
+      component.refreshNow();
+
+      expect(mockIntegrationService.refreshScannerData).toHaveBeenCalledTimes(1);
+      tabs.forEach((tab) => expect(tab.refresh).toHaveBeenCalledTimes(1));
+      expect(component.refreshing()).toBe(false);
+    });
+
+    it('skips the solutions tab when it has not been opened', () => {
+      const tab = { refresh: vi.fn() };
+
+      stubTabs([tab], [], undefined);
+
+      expect(() => component.refreshNow()).not.toThrow();
+      expect(tab.refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores clicks while a refresh is in progress', () => {
+      const pending = new Subject<void>();
+
+      mockIntegrationService.refreshScannerData.mockReturnValue(pending);
+      stubTabs([], [], undefined);
+
+      component.refreshNow();
+      component.refreshNow();
+
+      expect(component.refreshing()).toBe(true);
+      expect(mockIntegrationService.refreshScannerData).toHaveBeenCalledTimes(1);
+      pending.complete();
+      expect(component.refreshing()).toBe(false);
+    });
+
+    it('shows an error and leaves the tabs alone when clearing fails', () => {
+      const tab = { refresh: vi.fn() };
+
+      mockIntegrationService.refreshScannerData.mockReturnValue(throwError(() => new Error('Forbidden')));
+      stubTabs([tab], [], undefined);
+      component.refreshNow();
+
+      expect(tab.refresh).not.toHaveBeenCalled();
+      expect(mockMessageService.add).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' }));
+      expect(component.refreshing()).toBe(false);
     });
   });
 

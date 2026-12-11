@@ -8,9 +8,16 @@
 !##########################################################################
 */
 
-import { ChangeDetectionStrategy, Component, OnInit, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, inject, signal, viewChild, viewChildren } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { finalize } from 'rxjs/operators';
+import { MessageService } from 'primeng/api';
+import { ButtonModule } from 'primeng/button';
 import { CardModule } from 'primeng/card';
 import { TabsModule } from 'primeng/tabs';
+import { TooltipModule } from 'primeng/tooltip';
+import { getErrorMessage } from '../../../common/utils/error-utils';
+import { IntegrationService } from '../integration.service';
 import { TenableSolutionsComponent } from './components/solutions/tenableSolutions.component';
 import { TenableSelectedVulnerabilitiesComponent } from './components/tenableSelectedVulnerabilities/tenableSelectedVulnerabilities.component';
 import { TenableVulnerabilitiesComponent } from './components/tenableVulnerabilities/tenableVulnerabilities.component';
@@ -19,7 +26,7 @@ import { TourPrimeNg } from 'ngx-ui-tour-primeng';
 @Component({
   selector: 'cpat-tenable',
   standalone: true,
-  imports: [TabsModule, CardModule, TenableVulnerabilitiesComponent, TenableSelectedVulnerabilitiesComponent, TenableSolutionsComponent, TourPrimeNg],
+  imports: [TabsModule, CardModule, ButtonModule, TooltipModule, TenableVulnerabilitiesComponent, TenableSelectedVulnerabilitiesComponent, TenableSolutionsComponent, TourPrimeNg],
   templateUrl: './tenable.component.html',
   styleUrls: ['./tenable.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -27,6 +34,15 @@ import { TourPrimeNg } from 'ngx-ui-tour-primeng';
 export class TenableComponent implements OnInit {
   readonly tabComponent = viewChild<any>('tabComponent');
   readonly vulnerabilitiesComponent = viewChild.required(TenableVulnerabilitiesComponent);
+  private readonly vulnerabilityTabs = viewChildren(TenableVulnerabilitiesComponent);
+  private readonly selectedVulnerabilityTabs = viewChildren(TenableSelectedVulnerabilitiesComponent);
+  private readonly solutionsTab = viewChild(TenableSolutionsComponent);
+
+  private readonly integrationService = inject(IntegrationService);
+  private readonly messageService = inject(MessageService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  refreshing = signal(false);
 
   mainTotal = signal(0);
   thirtyPlusTotal = signal(0);
@@ -63,6 +79,29 @@ export class TenableComponent implements OnInit {
     }
 
     this.sidebarVisible.set(false);
+  }
+
+  /** Drops cached scanner data, then reloads every tab that has been opened, keeping each tab's filters. */
+  refreshNow(): void {
+    if (this.refreshing()) return;
+
+    this.refreshing.set(true);
+    this.integrationService
+      .refreshScannerData()
+      .pipe(
+        finalize(() => this.refreshing.set(false)),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe({
+        next: () => {
+          for (const tab of [...this.vulnerabilityTabs(), ...this.selectedVulnerabilityTabs(), this.solutionsTab()]) {
+            tab?.refresh();
+          }
+        },
+        error: (error) => {
+          this.messageService.add({ severity: 'error', summary: 'Error', detail: `Unable to refresh scan data: ${getErrorMessage(error)}` });
+        }
+      });
   }
 
   onSidebarToggle(visible: boolean): void {

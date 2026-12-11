@@ -411,6 +411,35 @@ describe('STIGManagerControlsTableComponent', () => {
     });
   });
 
+  describe('refresh', () => {
+    beforeEach(() => {
+      component.ngOnInit();
+    });
+
+    it('reloads the control summaries', () => {
+      const loadFindings = vi.spyOn(component as any, 'loadFindingsForControl');
+
+      mockSharedService.getFindingsByCCIFromSTIGMAN.mockClear();
+      component.refresh();
+
+      expect(mockSharedService.getFindingsByCCIFromSTIGMAN).toHaveBeenCalledWith(42);
+      expect(loadFindings).not.toHaveBeenCalled();
+    });
+
+    it('also reloads the findings of the open control', () => {
+      const control = component.controlSummaries()[0];
+
+      component.selectControl(control);
+
+      const loadFindings = vi.spyOn(component as any, 'loadFindingsForControl');
+
+      component.refresh();
+
+      expect(loadFindings).toHaveBeenCalledWith(control);
+      expect(component.viewMode).toBe('findings');
+    });
+  });
+
   describe('selectControl', () => {
     beforeEach(() => {
       component.ngOnInit();

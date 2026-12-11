@@ -281,6 +281,26 @@ describe('TenableSolutionsComponent', () => {
     });
   });
 
+  describe('refresh', () => {
+    it('reloads the solutions for the repository', () => {
+      const spy = vi.spyOn(component, 'getSolutions').mockImplementation(() => {});
+
+      component.tenableRepoId = '42';
+      component.refresh();
+
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
+
+    it('does nothing without a repository', () => {
+      const spy = vi.spyOn(component, 'getSolutions');
+
+      component.tenableRepoId = '';
+      component.refresh();
+
+      expect(spy).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getSolutions', () => {
     it('should call postTenableSolutions with correct params structure', () => {
       component.tenableRepoId = '42';

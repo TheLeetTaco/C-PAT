@@ -52,6 +52,7 @@ import { PayloadService } from '../../../../../common/services/setPayload.servic
 import { SharedService } from '../../../../../common/services/shared.service';
 import { CsvExportService, toCsvColumns } from '../../../../../common/utils/csv-export.service';
 import { getErrorMessage } from '../../../../../common/utils/error-utils';
+import { scannerErrorOf, scannerRows } from '../../../../../common/utils/scanner-response.utils';
 import { isZoneCorDPackage, validateAddressList, validateCVSSv2Vector, validateCVSSv3Vector, validateCVSSv4Vector, validateIAVMList, validateStigSeverity, validateUUID } from '../../../../../common/utils/validation.utils';
 import {
   createIAVInfoMap,
@@ -1287,7 +1288,7 @@ export class TenableVulnerabilitiesComponent implements OnInit {
   loadAssetOptions(): Observable<any> {
     return this.integrationService.getTenableAssetsFilter().pipe(
       map((assetsData) => {
-        this.assetOptions = assetsData.response.usable.map((assets: any) => ({
+        this.assetOptions = scannerRows(assetsData, 'usable').map((assets: any): any => ({
           value: assets.id,
           label: assets.name
         }));
@@ -1310,7 +1311,7 @@ export class TenableVulnerabilitiesComponent implements OnInit {
   loadAuditFileOptions(): Observable<any> {
     return this.integrationService.getTenableAuditFileFilter().pipe(
       map((auditFileData) => {
-        this.auditFileOptions = auditFileData.response.usable.map((auditFile: any) => ({
+        this.auditFileOptions = scannerRows(auditFileData, 'usable').map((auditFile: any): any => ({
           label: auditFile.name,
           value: auditFile.id
         }));
@@ -1334,7 +1335,7 @@ export class TenableVulnerabilitiesComponent implements OnInit {
     return this.integrationService.getTenablePluginFamily().pipe(
       map((familyData) => {
         this.familyOptions.set(
-          familyData.response.map((family: any) => ({
+          scannerRows(familyData, null).map((family: any): any => ({
             value: family.id,
             label: family.name
           }))
@@ -1358,7 +1359,7 @@ export class TenableVulnerabilitiesComponent implements OnInit {
   loadScanPolicyPluginOptions(): Observable<any> {
     return this.integrationService.getTenableScanPolicyPluginsFilter().pipe(
       map((scanPolicyPluginData) => {
-        this.scanPolicyPluginOptions = scanPolicyPluginData.response.usable.map((plugins: any) => ({
+        this.scanPolicyPluginOptions = scannerRows(scanPolicyPluginData, 'usable').map((plugins: any): any => ({
           value: plugins.id,
           label: plugins.name
         }));
@@ -1381,7 +1382,7 @@ export class TenableVulnerabilitiesComponent implements OnInit {
   loadUserOptions(): Observable<any> {
     return this.integrationService.getTenableUsersFilter().pipe(
       map((userData) => {
-        this.userOptions = userData.response.map((user: any) => ({
+        this.userOptions = scannerRows(userData, null).map((user: any) => ({
           value: user.id,
           label: `${user.firstname} ${user.lastname} [${user.username}]`
         }));
@@ -1460,13 +1461,17 @@ export class TenableVulnerabilitiesComponent implements OnInit {
             return EMPTY;
           }
 
-          if (data.error_msg) {
-            this.showErrorMessage(data.error_msg);
+          const problem = scannerErrorOf(data);
+
+          if (problem) {
+            this.showErrorMessage(problem);
 
             return EMPTY;
           }
 
-          const pluginIDs = data.response.results.map((vuln: any) => Number(vuln.pluginID));
+          // A response without a result list is no rows, not a crash: see scannerRows.
+          const vulnData = { ...data.response, results: scannerRows(data) };
+          const pluginIDs = vulnData.results.map((vuln: any) => Number(vuln.pluginID));
 
           if (pluginIDs.length > 0) {
             return this.integrationService.getIAVInfoForPlugins(pluginIDs).pipe(
@@ -1480,14 +1485,14 @@ export class TenableVulnerabilitiesComponent implements OnInit {
                 return of([]);
               }),
               map((iavData) => ({
-                vulnData: data.response,
+                vulnData,
                 iavInfoMap: this.createIAVInfoMap(iavData)
               }))
             );
           }
 
           return of({
-            vulnData: data.response,
+            vulnData,
             iavInfoMap: {}
           });
         }),
@@ -1621,13 +1626,15 @@ export class TenableVulnerabilitiesComponent implements OnInit {
       )
       .subscribe({
         next: (data) => {
-          if (data.error_msg) {
-            this.showErrorMessage(data.error_msg);
+          const problem = scannerErrorOf(data);
+
+          if (problem) {
+            this.showErrorMessage(problem);
 
             return;
           }
 
-          const exportData = data.response.results.map((vuln: any) => {
+          const exportData = scannerRows(data).map((vuln: any) => {
             const defaultVuln = {
               pluginID: '',
               pluginName: '',

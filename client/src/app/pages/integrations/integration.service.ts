@@ -93,7 +93,11 @@ export class IntegrationService {
       console.error(`Backend returned code ${error.status}, body was: ${error.error}`);
     }
 
-    return throwError(() => new Error('Something bad happened; please try again later.'));
+    // Keep what the scanner (error_msg) or the C-PAT API (detail) said went wrong, when it said anything.
+    const body = error.error;
+    const said = body && typeof body === 'object' && !(body instanceof ErrorEvent) ? body.error_msg || body.detail : '';
+
+    return throwError(() => new Error(typeof said === 'string' && said.trim() ? said.trim() : 'Something bad happened; please try again later.'));
   }
 
   private isTenableProxy(url: string): boolean {

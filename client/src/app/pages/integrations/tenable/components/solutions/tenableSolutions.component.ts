@@ -22,6 +22,7 @@ import { Table, TableModule } from 'primeng/table';
 import { TooltipModule } from 'primeng/tooltip';
 import { SharedService } from '../../../../../common/services/shared.service';
 import { getErrorMessage } from '../../../../../common/utils/error-utils';
+import { scannerErrorOf, scannerRows } from '../../../../../common/utils/scanner-response.utils';
 import { CollectionsService } from '../../../../admin/collections/collections.service';
 import { IntegrationService } from '../../../integration.service';
 
@@ -136,8 +137,17 @@ export class TenableSolutionsComponent implements OnInit {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (data: any) => {
+          const problem = scannerErrorOf(data);
+
+          if (problem) {
+            this.messageService.add({ severity: 'error', summary: 'Error', detail: `Error fetching solution data: ${problem}` });
+            this.loadingSolutions.set(false);
+
+            return;
+          }
+
           this.solutions.set(
-            data.response.results.map((solution: any) => ({
+            scannerRows(data).map((solution: any) => ({
               solution: solution.solution,
               scorePctg: solution.scorePctg,
               hostTotal: solution.hostTotal,
@@ -208,14 +218,23 @@ export class TenableSolutionsComponent implements OnInit {
             return;
           }
 
+          const problem = scannerErrorOf(data);
+
+          if (problem) {
+            this.messageService.add({ severity: 'error', summary: 'Error', detail: `Error fetching affected hosts: ${problem}` });
+            this.loadingAffectedHosts.set(false);
+
+            return;
+          }
+
           this.affectedHosts.set(
-            data.response.results.map((affectedHost: any) => ({
+            scannerRows(data).map((affectedHost: any) => ({
               ip: affectedHost.ip,
               netbiosName: affectedHost.netbiosName,
               dnsName: affectedHost.dnsName,
               osCPE: affectedHost.osCPE,
               vprScore: affectedHost.vprScore,
-              repository: affectedHost.repository.name,
+              repository: affectedHost.repository?.name,
               ...affectedHost
             }))
           );
@@ -278,8 +297,17 @@ export class TenableSolutionsComponent implements OnInit {
             return;
           }
 
+          const problem = scannerErrorOf(data);
+
+          if (problem) {
+            this.messageService.add({ severity: 'error', summary: 'Error', detail: `Error fetching solution data: ${problem}` });
+            this.loadingVulnDetails.set(false);
+
+            return;
+          }
+
           this.solutionVulnDetails.set(
-            data.response.map((vuln: any) => ({
+            scannerRows(data, null).map((vuln: any) => ({
               pluginID: vuln.pluginID,
               vprScore: vuln.vprScore,
               cvssV3BaseScore: vuln.cvssV3BaseScore,

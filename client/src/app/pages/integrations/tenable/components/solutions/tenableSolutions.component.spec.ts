@@ -377,6 +377,23 @@ describe('TenableSolutionsComponent', () => {
       component.getSolutions();
       expect(component.solutions()[0].solutionID).toBe('sol-12345');
     });
+
+    it('shows the scanner message, and does not throw, on an error envelope', () => {
+      mockIntegrationService.postTenableSolutions.mockReturnValue(of({ response: '', error_code: 146, error_msg: 'Invalid repository.' }));
+      mockMessageService.add.mockClear();
+
+      expect(() => component.getSolutions()).not.toThrow();
+      expect(mockMessageService.add).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error', detail: 'Error fetching solution data: Invalid repository.' }));
+      expect(component.loadingSolutions()).toBe(false);
+    });
+
+    it('treats a response without a result list as no solutions', () => {
+      mockIntegrationService.postTenableSolutions.mockReturnValue(of({ response: {}, error_code: 0, error_msg: '' }));
+
+      expect(() => component.getSolutions()).not.toThrow();
+      expect(component.solutions()).toEqual([]);
+      expect(component.loadingSolutions()).toBe(false);
+    });
   });
 
   describe('getAffectedHosts', () => {

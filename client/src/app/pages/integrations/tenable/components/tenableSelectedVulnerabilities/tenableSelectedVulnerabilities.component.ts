@@ -31,6 +31,7 @@ import { IAVInfo, ParsedReferences, Reference, SeverityStyle } from '../../../..
 import { SharedService } from '../../../../../common/services/shared.service';
 import { CsvExportService, toCsvColumns } from '../../../../../common/utils/csv-export.service';
 import { getErrorMessage } from '../../../../../common/utils/error-utils';
+import { scannerErrorOf, scannerRows } from '../../../../../common/utils/scanner-response.utils';
 import { resolveNavyComplyDateRange } from '../../utils/navy-comply-date.utils';
 import { createPoamAssociationsMap, getCveUrl, getIavUrl, getPoamStatusColor, getPoamStatusIcon, getPoamStatusTooltip, getSeverityStyling, parseReferences, parseVprContext, toNullableNumber } from '../../utils/tenable-vulnerability.utils';
 import { CollectionsService } from '../../../../admin/collections/collections.service';
@@ -548,7 +549,15 @@ export class TenableSelectedVulnerabilitiesComponent implements OnInit {
             return;
           }
 
-          const iavInfoMap = iavData.reduce((acc: { [key: number]: IAVInfo }, item: any) => {
+          const problem = scannerErrorOf(vulnData);
+
+          if (problem) {
+            this.messageService.add({ severity: 'error', summary: 'Error', detail: `Error fetching Vulnerabilities: ${problem}` });
+
+            return;
+          }
+
+          const iavInfoMap = (Array.isArray(iavData) ? iavData : []).reduce((acc: { [key: number]: IAVInfo }, item: any) => {
             acc[item.pluginID] = {
               iav: item.iav || null,
               navyComplyDate: item.navyComplyDate ? item.navyComplyDate.split('T')[0] : null,
@@ -560,7 +569,7 @@ export class TenableSelectedVulnerabilitiesComponent implements OnInit {
           }, {});
 
           this.applicableVulnerabilities.set(
-            vulnData.response.results.map((vuln: any) => {
+            scannerRows(vulnData).map((vuln: any) => {
               const defaultVuln = {
                 pluginID: null,
                 pluginName: '',
